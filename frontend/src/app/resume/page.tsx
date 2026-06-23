@@ -28,6 +28,8 @@ import type { ResumeOptimizeResponse, Position } from "@/types";
 interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  resumeContent?: string;
+  showActions?: boolean;
 }
 
 export default function ResumePage() {
@@ -67,13 +69,12 @@ export default function ResumePage() {
 // ===== Resume Generator Component (Conversational AI) =====
 
 function ResumeGenerator() {
-  const [step, setStep] = useState<"select" | "chat" | "result">("select");
+  const [step, setStep] = useState<"select" | "chat">("select");
   const [position, setPosition] = useState<Position>("backend");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputValue, setInputValue] = useState("");
   const [loading, setLoading] = useState(false);
-  const [generatedResume, setGeneratedResume] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -112,12 +113,16 @@ function ResumeGenerator() {
       const result = await api.resume.chat(sessionId, userMessage);
 
       if (result.status === "completed") {
+        // 简历生成完成，在聊天中显示导出选项
         setMessages((prev) => [
           ...prev,
-          { role: "assistant", content: result.message },
+          {
+            role: "assistant",
+            content: result.message + "\n\n以下是你的简历预览：\n\n---\n\n" + result.resume?.content,
+            resumeContent: result.resume?.content,
+            showActions: true,
+          },
         ]);
-        setGeneratedResume(result.resume?.content || "");
-        setStep("result");
       } else {
         setMessages((prev) => [
           ...prev,
@@ -142,18 +147,26 @@ function ResumeGenerator() {
     }
   };
 
-  const handleCopy = () => {
-    if (generatedResume) {
-      navigator.clipboard.writeText(generatedResume);
-    }
+  const handleCopy = (content: string) => {
+    navigator.clipboard.writeText(content);
   };
 
-  const handleExportPdf = async () => {
-    if (!generatedResume) return;
-    
+  const handleExportMd = (content: string) => {
+    const blob = new Blob([content], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "resume.md";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportPdf = async (content: string) => {
     setLoading(true);
     try {
-      const blob = await api.resume.exportPdfFromContent(generatedResume);
+      const blob = await api.resume.exportPdfFromContent(content);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -168,6 +181,12 @@ function ResumeGenerator() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleRestart = () => {
+    setStep("select");
+    setSessionId(null);
+    setMessages([]);
   };
 
   // Step 1: Select position
@@ -225,157 +244,136 @@ function ResumeGenerator() {
   }
 
   // Step 2: Chat with AI
-  if (step === "chat") {
-    return (
-      <Card className="h-[calc(100vh-250px)]">
-        <CardHeader className="border-b">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Bot className="h-5 w-5 text-primary" />
-              <CardTitle>简历顾问</CardTitle>
-            </div>
+  return (
+    <Card className="h-[calc(100vh-250px)]">
+      <CardHeader className="border-b">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Bot className="h-5 w-5 text-primary" />
+            <CardTitle>简历顾问</CardTitle>
+          </div>
+          <div className="flex items-center gap-2">
             <Badge variant="outline">
               {position === "frontend" && "前端开发"}
               {position === "backend" && "后端开发"}
               {position === "fullstack" && "全栈开发"}
               {position === "ai" && "AI工程师"}
             </Badge>
+            <Button variant="outline" size="sm" onClick={handleRestart}>
+              重新开始
+            </Button>
           </div>
-          <CardDescription>通过对话告诉我你的经历，我会为你生成专业简历</CardDescription>
-        </CardHeader>
-        
-        <CardContent className="p-0 flex flex-col h-[calc(100%-120px)]">
-          {/* Messages Area */}
-          <ScrollArea className="flex-1 p-4">
-            <div className="space-y-4">
-              {messages.map((msg, index) => (
-                <div
-                  key={index}
-                  className={`flex gap-3 ${
-                    msg.role === "user" ? "justify-end" : "justify-start"
-                  }`}
-                >
-                  {msg.role === "assistant" && (
-                    <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-                      <Bot className="h-4 w-4 text-primary" />
-                    </div>
-                  )}
-                  <div
-                    className={`max-w-[80%] rounded-lg p-3 ${
-                      msg.role === "user"
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted"
-                    }`}
-                  >
-                    <p className="whitespace-pre-wrap">{msg.content}</p>
-                  </div>
-                  {msg.role === "user" && (
-                    <div className="w-8 h-8 rounded-full bg-secondary flex items-center justify-center flex-shrink-0">
-                      <User className="h-4 w-4" />
-                    </div>
-                  )}
-                </div>
-              ))}
-              {loading && (
-                <div className="flex gap-3 justify-start">
+        </div>
+        <CardDescription>通过对话告诉我你的经历，我会为你生成专业简历</CardDescription>
+      </CardHeader>
+      
+      <CardContent className="p-0 flex flex-col h-[calc(100%-120px)]">
+        {/* Messages Area */}
+        <ScrollArea className="flex-1 p-4">
+          <div className="space-y-4">
+            {messages.map((msg, index) => (
+              <div
+                key={index}
+                className={`flex gap-3 ${
+                  msg.role === "user" ? "justify-end" : "justify-start"
+                }`}
+              >
+                {msg.role === "assistant" && (
                   <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
                     <Bot className="h-4 w-4 text-primary" />
                   </div>
-                  <div className="bg-muted rounded-lg p-3">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  </div>
-                </div>
-              )}
-              <div ref={messagesEndRef} />
-            </div>
-          </ScrollArea>
-
-          {/* Input Area */}
-          <div className="border-t p-4">
-            <div className="flex gap-2">
-              <Textarea
-                placeholder="输入你的回答..."
-                value={inputValue}
-                onChange={(e) => setInputValue(e.target.value)}
-                onKeyDown={handleKeyDown}
-                className="min-h-[60px] resize-none"
-                disabled={loading}
-              />
-              <Button
-                onClick={handleSendMessage}
-                disabled={!inputValue.trim() || loading}
-                className="px-4"
-              >
-                {loading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Send className="h-4 w-4" />
                 )}
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2">
-              按 Enter 发送，Shift + Enter 换行
-            </p>
+                <div
+                  className={`max-w-[80%] rounded-lg p-3 ${
+                    msg.role === "user"
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted"
+                  }`}
+                >
+                  <p className="whitespace-pre-wrap">{msg.content}</p>
+                  
+                  {/* Action buttons for completed resume */}
+                  {msg.showActions && msg.resumeContent && (
+                    <div className="mt-4 pt-4 border-t flex flex-wrap gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleCopy(msg.resumeContent!)}
+                      >
+                        <Copy className="h-4 w-4 mr-1" />
+                        复制内容
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleExportMd(msg.resumeContent!)}
+                      >
+                        <FileText className="h-4 w-4 mr-1" />
+                        导出 Markdown
+                      </Button>
+                      <Button
+                        variant="default"
+                        size="sm"
+                        onClick={() => handleExportPdf(msg.resumeContent!)}
+                        disabled={loading}
+                      >
+                        <Download className="h-4 w-4 mr-1" />
+                        {loading ? "导出中..." : "导出 PDF"}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+                {msg.role === "user" && (
+                  <div className="w-8 h-8 rounded-full bg-secondary flex items-center justify-center flex-shrink-0">
+                    <User className="h-4 w-4" />
+                  </div>
+                )}
+              </div>
+            ))}
+            {loading && (
+              <div className="flex gap-3 justify-start">
+                <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+                  <Bot className="h-4 w-4 text-primary" />
+                </div>
+                <div className="bg-muted rounded-lg p-3">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                </div>
+              </div>
+            )}
+            <div ref={messagesEndRef} />
           </div>
-        </CardContent>
-      </Card>
-    );
-  }
+        </ScrollArea>
 
-  // Step 3: Result
-  if (step === "result" && generatedResume) {
-    return (
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <Check className="h-5 w-5 text-green-500" />
-                简历生成完成
-              </CardTitle>
-              <CardDescription>
-                基于我们的对话，AI已为你生成专业简历
-              </CardDescription>
-            </div>
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={handleCopy}>
-                <Copy className="h-4 w-4 mr-1" />
-                复制
-              </Button>
-              <Button variant="outline" size="sm" onClick={handleExportPdf} disabled={loading}>
-                <Download className="h-4 w-4 mr-1" />
-                {loading ? "导出中..." : "导出PDF"}
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="p-6 bg-muted rounded-lg whitespace-pre-wrap max-h-[500px] overflow-auto">
-            {generatedResume}
-          </div>
-
-          <div className="mt-4 flex gap-2">
+        {/* Input Area */}
+        <div className="border-t p-4">
+          <div className="flex gap-2">
+            <Textarea
+              placeholder="输入你的回答..."
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+              onKeyDown={handleKeyDown}
+              className="min-h-[60px] resize-none"
+              disabled={loading}
+            />
             <Button
-              variant="outline"
-              onClick={() => {
-                setStep("select");
-                setSessionId(null);
-                setMessages([]);
-                setGeneratedResume(null);
-              }}
+              onClick={handleSendMessage}
+              disabled={!inputValue.trim() || loading}
+              className="px-4"
             >
-              重新生成
-            </Button>
-            <Button className="flex-1" onClick={() => setStep("chat")}>
-              继续对话修改
+              {loading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
             </Button>
           </div>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  return null;
+          <p className="text-xs text-muted-foreground mt-2">
+            按 Enter 发送，Shift + Enter 换行
+          </p>
+        </div>
+      </CardContent>
+    </Card>
+  );
 }
 
 // ===== Resume Optimizer Component =====
@@ -421,6 +419,28 @@ function ResumeOptimizer() {
   const handleCopy = () => {
     if (optimized) {
       navigator.clipboard.writeText(optimized.optimized);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    if (!optimized) return;
+    
+    setLoading(true);
+    try {
+      const blob = await api.resume.exportPdfFromContent(optimized.optimized);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "resume.pdf";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("Failed to export PDF:", error);
+      alert("导出PDF失败，请重试");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -477,9 +497,9 @@ function ResumeOptimizer() {
                   <Copy className="h-4 w-4 mr-1" />
                   复制
                 </Button>
-                <Button variant="outline" size="sm">
+                <Button variant="outline" size="sm" onClick={handleExportPdf} disabled={loading}>
                   <Download className="h-4 w-4 mr-1" />
-                  PDF
+                  {loading ? "导出中..." : "PDF"}
                 </Button>
               </div>
             )}
