@@ -65,7 +65,7 @@ export const api = {
       return fetchAPI(`/api/resume/${id}`);
     },
 
-    // Resume Generation
+    // Resume Generation (Conversational AI)
     startGeneration: async (position: Position) => {
       return fetchAPI("/api/resume/generate/start", {
         method: "POST",
@@ -77,40 +77,17 @@ export const api = {
       return fetchAPI(`/api/resume/generate/status/${sessionId}`);
     },
 
+    chat: async (sessionId: string, message: string) => {
+      return fetchAPI("/api/resume/generate/chat", {
+        method: "POST",
+        body: JSON.stringify({ session_id: sessionId, answer: message }),
+      });
+    },
+
     answerQuestion: async (sessionId: string, answer: string) => {
       return fetchAPI("/api/resume/generate/answer", {
         method: "POST",
         body: JSON.stringify({ session_id: sessionId, answer }),
-      });
-    },
-
-    setGithubUrl: async (sessionId: string, githubUrl: string) => {
-      return fetchAPI("/api/resume/generate/github", {
-        method: "POST",
-        body: JSON.stringify({ session_id: sessionId, github_url: githubUrl }),
-      });
-    },
-
-    addGithubProject: async (sessionId: string, projectName: string) => {
-      return fetchAPI(
-        `/api/resume/generate/github/add?session_id=${sessionId}&project_name=${encodeURIComponent(projectName)}`,
-        { method: "POST" }
-      );
-    },
-
-    setLocalProject: async (
-      sessionId: string,
-      project: {
-        project_name: string;
-        project_description: string;
-        tech_stack: string;
-        role: string;
-        achievements: string;
-      }
-    ) => {
-      return fetchAPI("/api/resume/generate/local-project", {
-        method: "POST",
-        body: JSON.stringify({ session_id: sessionId, ...project }),
       });
     },
   },

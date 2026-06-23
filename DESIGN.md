@@ -200,7 +200,8 @@ interview-ai/
 │   │   │   ├── resume_router.py
 │   │   │   ├── rag_router.py
 │   │   │   ├── voice_router.py
-│   │   │   └── report_router.py
+│   │   │   ├── report_router.py
+│   │   │   └── user_router.py
 │   │   ├── services/                  # 业务层
 │   │   │   ├── __init__.py
 │   │   │   ├── resume_service.py
@@ -209,7 +210,8 @@ interview-ai/
 │   │   │   ├── asr_service.py
 │   │   │   ├── tts_service.py
 │   │   │   ├── llm_service.py
-│   │   │   └── cache_service.py
+│   │   │   ├── cache_service.py
+│   │   │   └── user_service.py
 │   │   ├── core/                      # 核心层
 │   │   │   ├── __init__.py
 │   │   │   ├── dashscope_client.py
@@ -254,10 +256,51 @@ interview-ai/
 | POST | `/upload` | 上传简历文件（PDF/文本）|
 | POST | `/optimize` | AI优化简历内容 |
 | GET | `/{id}` | 获取简历详情 |
-| PUT | `/{id}` | 更新简历内容 |
-| GET | `/{id}/export` | 导出PDF |
+| POST | `/generate/start` | 开始AI对话生成简历 |
+| POST | `/generate/chat` | 发送对话消息 |
+| GET | `/generate/status/{session_id}` | 获取生成状态 |
 
-**请求/响应示例：**
+**对话式生成流程：**
+
+```typescript
+// 1. 开始对话
+// POST /api/resume/generate/start
+{
+  "target_position": "backend"
+}
+
+// Response
+{
+  "session_id": "abc123",
+  "status": "in_progress",
+  "message": "你好！我是你的简历顾问...请先告诉我你的姓名？"
+}
+
+// 2. 发送消息
+// POST /api/resume/generate/chat
+{
+  "session_id": "abc123",
+  "answer": "我叫张三"
+}
+
+// Response (进行中)
+{
+  "status": "in_progress",
+  "message": "你好张三！请告诉我你的联系方式（邮箱或电话）？"
+}
+
+// Response (完成)
+{
+  "status": "completed",
+  "message": "太好了！我已经为你生成了简历。",
+  "resume": {
+    "id": "resume_123",
+    "content": "# 张三\n\n## 基本信息..."
+  }
+}
+```
+
+**优化简历：**
 
 ```typescript
 // POST /api/resume/optimize
@@ -265,7 +308,7 @@ interview-ai/
 {
   "content": "原始简历文本...",
   "target_position": "后端开发工程师",
-  "optimize_level": "star"  // star | professional | creative
+  "optimize_level": "star"
 }
 
 // Response
@@ -810,7 +853,48 @@ export function useAudio() {
 
 ## 6. 后端服务设计
 
-### 6.1 核心服务实现
+### 6.1 LLM 服务 (`llm_service.py`)
+
+LLM 服务封装了与 DashScope API 的交互，支持通用对话、流式输出和简历生成。
+
+```python
+# app/services/llm_service.py
+class LLMService:
+    """Service for LLM operations using DashScope API."""
+    
+    BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    
+    async def chat(self, messages, model, temperature, max_tokens) -> str:
+        """发送对话请求，获取回复"""
+        
+    async def chat_stream(self, messages, model, temperature, max_tokens) -> AsyncGenerator:
+        """流式对话"""
+        
+    async def generate_resume_question(self, position, collected_info, history) -> str:
+        """生成简历收集的下一个问题"""
+        
+    async def generate_resume(self, position, collected_info, history) -> str:
+        """根据收集的信息生成简历"""
+        
+    async def analyze_answer(self, user_answer, context) -> dict:
+        """分析用户回答，提取关键信息"""
+```
+
+**对话式简历生成流程：**
+
+```
+用户选择岗位 → AI发送欢迎消息 → 用户回答问题
+      ↓                              ↓
+  创建会话                    LLM分析回答，提取信息
+                                      ↓
+                              生成下一个问题（动态）
+                                      ↓
+                              信息收集完成？
+                              ↓是        ↓否
+                         生成简历    继续对话
+```
+
+### 6.2 核心服务实现
 
 ```python
 # app/services/voice_service.py

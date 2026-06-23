@@ -67,7 +67,7 @@ async def upload_resume_text(content: str, filename: str = "pasted_resume.txt"):
 
 @router.post("/generate/start")
 async def start_generation(request: ResumeGenerationStart):
-    """Start a resume generation session with Q&A flow."""
+    """Start a resume generation session with conversational AI."""
     return await resume_service.start_generation(request.target_position)
 
 
@@ -80,46 +80,19 @@ async def get_generation_status(session_id: str):
     return status
 
 
+@router.post("/generate/chat")
+async def chat_generation(request: ResumeGenerationAnswer):
+    """Chat with AI to generate resume."""
+    result = await resume_service.chat(request.session_id, request.answer)
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
 @router.post("/generate/answer")
 async def answer_generation_question(request: ResumeGenerationAnswer):
-    """Answer a question in the generation flow."""
-    result = await resume_service.answer_question(request.session_id, request.answer)
-    if "error" in result:
-        raise HTTPException(status_code=400, detail=result["error"])
-    return result
-
-
-@router.post("/generate/github")
-async def set_github_url(request: GitHubAnalysisRequest):
-    """Set GitHub URL for project analysis."""
-    result = await resume_service.set_github_url(request.session_id, request.github_url)
-    if "error" in result:
-        raise HTTPException(status_code=400, detail=result["error"])
-    return result
-
-
-@router.post("/generate/github/add")
-async def add_github_project(session_id: str, project_name: str):
-    """Add a GitHub project to the session."""
-    result = await resume_service.add_project_from_github(session_id, project_name)
-    if "error" in result:
-        raise HTTPException(status_code=400, detail=result["error"])
-    return result
-
-
-@router.post("/generate/local-project")
-async def set_local_project(request: LocalProjectRequest):
-    """Set local project information."""
-    result = await resume_service.set_local_project(
-        request.session_id,
-        {
-            "name": request.project_name,
-            "description": request.project_description,
-            "tech_stack": request.tech_stack,
-            "role": request.role,
-            "achievements": request.achievements,
-        }
-    )
+    """Answer a question in the generation flow (legacy)."""
+    result = await resume_service.chat(request.session_id, request.answer)
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
     return result

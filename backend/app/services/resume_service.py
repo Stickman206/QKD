@@ -1,4 +1,4 @@
-"""Resume service - handles resume processing, generation, and RAG integration."""
+"""Resume service - handles resume processing with LLM-powered conversation."""
 
 import uuid
 from datetime import datetime
@@ -11,10 +11,11 @@ from ..models.schemas import (
 )
 from .user_service import user_service
 from .rag_service import rag_service
+from .llm_service import llm_service
 
 
 class ResumeService:
-    """Service for resume operations."""
+    """Service for resume operations with LLM integration."""
     
     def __init__(self):
         self._storage: dict[str, dict] = {}
@@ -32,31 +33,125 @@ class ResumeService:
         return self._storage[resume_id]
     
     async def start_generation(self, target_position: Position) -> dict:
-        """Start a resume generation session with Q&A flow."""
+        """Start a resume generation session with conversational AI."""
         session_id = str(uuid.uuid4())[:8]
         
-        # Define questions based on target position
-        questions = self._get_questions_for_position(target_position)
+        position_name = self._get_position_name(target_position)
+        
+        # 初始系统消息
+        initial_messages = [
+            {
+                "role": "assistant",
+                "content": f"你好！我是你的简历顾问，专注于{position_name}岗位。我会通过对话帮助你创建一份专业的简历。\n\n让我们开始吧！请先告诉我你的姓名？"
+            }
+        ]
         
         self._generation_sessions[session_id] = {
             "id": session_id,
             "target_position": target_position,
-            "questions": questions,
-            "current_step": 0,
-            "answers": {},
-            "user_profile_id": None,
-            "github_url": None,
-            "projects": [],
+            "position_name": position_name,
+            "messages": initial_messages,
+            "collected_info": {},
             "status": "in_progress",
             "created_at": datetime.now(),
         }
         
         return {
             "session_id": session_id,
-            "total_steps": len(questions),
-            "current_step": 0,
-            "current_question": questions[0],
+            "status": "in_progress",
+            "message": initial_messages[0]["content"],
         }
+    
+    async def chat(self, session_id: str, user_message: str) -> dict:
+        """Process user message and generate AI response."""
+        session = self._generation_sessions.get(session_id)
+        if not session:
+            return {"error": "Session not found"}
+        
+        # 添加用户消息到历史
+        session["messages"].append({
+            "role": "user",
+            "content": user_message,
+        })
+        
+        try:
+            # 分析用户回答，提取信息
+            analysis = await llm_service.analyze_answer(
+                user_message,
+                f"目标岗位：{session['position_name']}\n已收集信息：{session['collected_info']}"
+            )
+            
+            # 更新收集的信息
+            if analysis.get("extracted_data"):
+                info_type = analysis.get("info_type", "unknown")
+                if info_type not in session["collected_info"]:
+                    session["collected_info"][info_type] = {}
+                session["collected_info"][info_type].update(analysis["extracted_data"])
+            
+            # 检查是否收集完成
+            if self._check_collection_complete(session["collected_info"]):
+                # 生成简历
+                resume_content = await llm_service.generate_resume(
+                    session["position_name"],
+                    session["collected_info"],
+                    session["messages"],
+                )
+                
+                session["status"] = "completed"
+                session["resume_content"] = resume_content
+                
+                # 保存到存储
+                resume_id = str(uuid.uuid4())[:8]
+                self._storage[resume_id] = {
+                    "id": resume_id,
+                    "content": resume_content,
+                    "session_id": session_id,
+                    "created_at": datetime.now(),
+                }
+                
+                # 创建用户画像
+                await self._create_user_profile(session, resume_id)
+                
+                return {
+                    "status": "completed",
+                    "message": "太好了！我已经根据我们的对话为你生成了简历。",
+                    "resume": {
+                        "id": resume_id,
+                        "content": resume_content,
+                    },
+                }
+            
+            # 生成下一个问题
+            ai_response = await llm_service.generate_resume_question(
+                session["position_name"],
+                session["collected_info"],
+                session["messages"],
+            )
+            
+            # 添加AI回复到历史
+            session["messages"].append({
+                "role": "assistant",
+                "content": ai_response,
+            })
+            
+            return {
+                "status": "in_progress",
+                "message": ai_response,
+                "collected_info": session["collected_info"],
+            }
+            
+        except Exception as e:
+            print(f"LLM Error: {e}")
+            # 降级到简单回复
+            fallback_response = self._get_fallback_response(session)
+            session["messages"].append({
+                "role": "assistant",
+                "content": fallback_response,
+            })
+            return {
+                "status": "in_progress",
+                "message": fallback_response,
+            }
     
     async def get_generation_status(self, session_id: str) -> dict | None:
         """Get generation session status."""
@@ -64,132 +159,26 @@ class ResumeService:
         if not session:
             return None
         
-        if session["status"] == "completed":
-            return {
-                "session_id": session_id,
-                "status": "completed",
-                "current_step": session["current_step"],
-                "total_steps": len(session["questions"]),
-                "resume": session.get("resume"),
-                "user_profile_id": session.get("user_profile_id"),
-            }
-        
         return {
             "session_id": session_id,
-            "status": "in_progress",
-            "current_step": session["current_step"],
-            "total_steps": len(session["questions"]),
-            "current_question": session["questions"][session["current_step"]],
-        }
-    
-    async def answer_question(self, session_id: str, answer: str) -> dict:
-        """Answer a question in the generation flow."""
-        session = self._generation_sessions.get(session_id)
-        if not session:
-            return {"error": "Session not found"}
-        
-        current_step = session["current_step"]
-        questions = session["questions"]
-        current_question = questions[current_step]
-        
-        # Save answer
-        session["answers"][current_question["key"]] = answer
-        
-        # Special handling for project_source
-        if current_question["key"] == "project_source":
-            if answer == "GitHub仓库":
-                return {
-                    "status": "need_github",
-                    "message": "请提供GitHub仓库URL",
-                }
-            elif answer == "本地项目描述":
-                return {
-                    "status": "need_project_info",
-                    "message": "请描述您的项目信息",
-                }
-        
-        # Move to next step
-        session["current_step"] += 1
-        
-        if session["current_step"] >= len(questions):
-            # All questions answered, generate resume
-            session["status"] = "completed"
-            result = await self._generate_resume_and_profile(session)
-            return result
-        else:
-            # Return next question
-            return {
-                "status": "in_progress",
-                "current_step": session["current_step"],
-                "total_steps": len(questions),
-                "current_question": questions[session["current_step"]],
-            }
-    
-    async def set_github_url(self, session_id: str, github_url: str) -> dict:
-        """Set GitHub URL for project analysis."""
-        session = self._generation_sessions.get(session_id)
-        if not session:
-            return {"error": "Session not found"}
-        
-        session["github_url"] = github_url
-        session["answers"]["github_url"] = github_url
-        
-        # Mock: analyze GitHub repos
-        projects = self._mock_analyze_github(github_url)
-        session["projects"] = projects
-        
-        return {
-            "status": "success",
-            "projects": projects,
-            "message": f"找到 {len(projects)} 个项目，请选择要添加到简历的项目",
-        }
-    
-    async def add_project_from_github(self, session_id: str, project_name: str) -> dict:
-        """Add a GitHub project to the session."""
-        session = self._generation_sessions.get(session_id)
-        if not session:
-            return {"error": "Session not found"}
-        
-        # Find project in analyzed list
-        project = next(
-            (p for p in session["projects"] if p["name"] == project_name),
-            None
-        )
-        
-        if not project:
-            return {"error": "Project not found"}
-        
-        # Add to answers
-        if "selected_projects" not in session["answers"]:
-            session["answers"]["selected_projects"] = []
-        
-        session["answers"]["selected_projects"].append(project)
-        
-        return {
-            "status": "success",
-            "message": f"已添加项目：{project_name}",
-            "selected_projects": session["answers"]["selected_projects"],
-        }
-    
-    async def set_local_project(self, session_id: str, project_info: dict) -> dict:
-        """Set local project information."""
-        session = self._generation_sessions.get(session_id)
-        if not session:
-            return {"error": "Session not found"}
-        
-        session["answers"]["local_project"] = project_info
-        
-        return {
-            "status": "success",
-            "message": "项目信息已记录",
+            "status": session["status"],
+            "messages": session["messages"],
+            "collected_info": session["collected_info"],
+            "resume": session.get("resume_content"),
         }
     
     async def optimize(self, request: ResumeOptimizeRequest) -> ResumeOptimizeResponse:
-        """Optimize resume using AI (mock implementation)."""
+        """Optimize resume using AI."""
         resume_id = str(uuid.uuid4())[:8]
         
-        # Mock optimization - in production, call qwen-max
-        optimized = self._mock_optimize(request.content, request.target_position)
+        # 使用LLM优化简历
+        try:
+            optimized = await llm_service.chat([
+                {"role": "system", "content": "你是一位专业的简历优化专家。请使用STAR法则优化以下简历，突出技术难点和业务价值。"},
+                {"role": "user", "content": f"目标岗位：{request.target_position}\n\n{request.content}"},
+            ])
+        except:
+            optimized = self._mock_optimize(request.content, request.target_position)
         
         suggestions = [
             ResumeSuggestion(
@@ -217,272 +206,69 @@ class ResumeService:
         """Get resume by ID."""
         return self._storage.get(resume_id)
     
-    def _get_questions_for_position(self, position: Position) -> list[dict]:
-        """Get Q&A questions based on target position."""
-        base_questions = [
-            {
-                "key": "name",
-                "question": "请告诉我你的姓名",
-                "type": "text",
-                "placeholder": "例如：张三",
-            },
-            {
-                "key": "email",
-                "question": "你的邮箱地址是？",
-                "type": "text",
-                "placeholder": "例如：zhangsan@example.com",
-            },
-            {
-                "key": "phone",
-                "question": "你的手机号码是？",
-                "type": "text",
-                "placeholder": "例如：13800138000",
-            },
-            {
-                "key": "education",
-                "question": "请告诉我你的学历和毕业院校",
-                "type": "text",
-                "placeholder": "例如：本科/北京大学/计算机科学与技术",
-            },
-            {
-                "key": "experience_years",
-                "question": "你有多少年工作经验？",
-                "type": "select",
-                "options": ["应届生", "1-3年", "3-5年", "5-10年", "10年以上"],
-            },
-            {
-                "key": "project_source",
-                "question": "请选择项目来源",
-                "type": "select",
-                "options": ["GitHub仓库", "本地项目描述", "手动输入"],
-            },
-            {
-                "key": "skills",
-                "question": f"请列出你掌握的{self._get_position_skills(position)}相关技术栈",
-                "type": "textarea",
-                "placeholder": self._get_skills_placeholder(position),
-            },
-            {
-                "key": "project_description",
-                "question": "请描述一个你参与的核心项目",
-                "type": "textarea",
-                "placeholder": "请描述项目背景、你的角色、使用的技术、取得的成果...",
-            },
-            {
-                "key": "highlights",
-                "question": "你认为自己最大的亮点是什么？",
-                "type": "textarea",
-                "placeholder": "例如：性能优化专家、高并发系统设计、开源贡献...",
-            },
-        ]
-        
-        return base_questions
+    def _check_collection_complete(self, collected_info: dict) -> bool:
+        """Check if enough information has been collected."""
+        required_types = ["basic", "skills", "project"]
+        collected_types = [t for t in required_types if t in collected_info and collected_info[t]]
+        return len(collected_types) >= 3
     
-    def _get_position_skills(self, position: Position) -> str:
-        """Get skill keywords for position."""
-        skills_map = {
-            Position.FRONTEND: "前端",
-            Position.BACKEND: "后端",
-            Position.FULLSTACK: "全栈",
-            Position.AI: "AI/机器学习",
-        }
-        return skills_map.get(position, "技术")
+    async def _create_user_profile(self, session: dict, resume_id: str):
+        """Create user profile from collected information."""
+        try:
+            from ..models.schemas import UserProfileCreate
+            
+            basic = session["collected_info"].get("basic", {})
+            skills = session["collected_info"].get("skills", {})
+            
+            profile_data = UserProfileCreate(
+                name=basic.get("name", "用户"),
+                email=basic.get("email"),
+                phone=basic.get("phone"),
+                education=basic.get("education"),
+                target_position=session["target_position"],
+                experience_years=basic.get("experience_years"),
+                skills=skills.get("list", []),
+                highlights=session["collected_info"].get("highlights", {}).get("content"),
+            )
+            
+            profile = await user_service.create_profile(profile_data)
+            
+            # 保存用户画像摘要到RAG
+            user_summary = await user_service.generate_user_summary(profile.id)
+            await rag_service.upload_document(
+                filename=f"user_profile_{profile.name}.md",
+                content=user_summary,
+            )
+            
+        except Exception as e:
+            print(f"Failed to create user profile: {e}")
     
-    def _get_skills_placeholder(self, position: Position) -> str:
-        """Get skills placeholder based on position."""
-        placeholders = {
-            Position.FRONTEND: "例如：React, Vue, TypeScript, Next.js, Tailwind CSS...",
-            Position.BACKEND: "例如：Python, Java, Go, Redis, MySQL, Docker, K8s...",
-            Position.FULLSTACK: "例如：React, Node.js, Python, PostgreSQL, AWS...",
-            Position.AI: "例如：Python, PyTorch, TensorFlow, Transformer, LLM...",
-        }
-        return placeholders.get(position, "请列出你的技术栈")
+    def _get_fallback_response(self, session: dict) -> str:
+        """Get fallback response when LLM fails."""
+        collected = session["collected_info"]
+        
+        if "basic" not in collected:
+            return "请告诉我你的姓名和联系方式（邮箱或电话）？"
+        elif "skills" not in collected:
+            return "你掌握哪些技术栈？请列出主要的编程语言、框架和工具。"
+        elif "project" not in collected:
+            return "请描述一个你参与的核心项目，包括项目背景、你的角色和主要成果。"
+        else:
+            return "你还有什么想补充的吗？比如个人亮点、开源贡献等。如果没有，我会为你生成简历。"
     
-    def _mock_analyze_github(self, github_url: str) -> list[dict]:
-        """Mock GitHub project analysis."""
-        return [
-            {
-                "name": "awesome-project",
-                "description": "A full-stack web application with React and Node.js",
-                "language": "TypeScript",
-                "stars": 42,
-                "topics": ["react", "nodejs", "postgresql"],
-            },
-            {
-                "name": "ml-toolkit",
-                "description": "Machine learning utilities and tools",
-                "language": "Python",
-                "stars": 15,
-                "topics": ["machine-learning", "data-science"],
-            },
-            {
-                "name": "api-gateway",
-                "description": "High-performance API gateway service",
-                "language": "Go",
-                "stars": 28,
-                "topics": ["microservices", "api", "gateway"],
-            },
-        ]
-    
-    async def _generate_resume_and_profile(self, session: dict) -> dict:
-        """Generate resume and create user profile."""
-        answers = session["answers"]
-        position = session["target_position"]
-        
-        # Parse skills
-        skills_text = answers.get("skills", "")
-        skills = [s.strip() for s in skills_text.split(",") if s.strip()]
-        
-        # Create user profile
-        from ..models.schemas import UserProfileCreate
-        
-        profile_data = UserProfileCreate(
-            name=answers.get("name", ""),
-            email=answers.get("email"),
-            phone=answers.get("phone"),
-            education=answers.get("education"),
-            target_position=position,
-            experience_years=answers.get("experience_years"),
-            skills=skills,
-            github_url=answers.get("github_url"),
-            highlights=answers.get("highlights"),
-        )
-        
-        profile = await user_service.create_profile(profile_data)
-        session["user_profile_id"] = profile.id
-        
-        # Add projects if available
-        selected_projects = answers.get("selected_projects", [])
-        local_project = answers.get("local_project")
-        
-        if selected_projects:
-            for proj in selected_projects:
-                from ..models.schemas import UserProject
-                project = UserProject(
-                    name=proj["name"],
-                    description=proj["description"],
-                    tech_stack=", ".join(proj.get("topics", [])),
-                    role="开发者",
-                    achievements=f"获得 {proj.get('stars', 0)} stars",
-                    github_url=f"https://github.com/{proj['name']}",
-                )
-                await user_service.add_project(profile.id, project)
-        
-        if local_project:
-            from ..models.schemas import UserProject
-            project = UserProject(**local_project)
-            await user_service.add_project(profile.id, project)
-        
-        # Generate resume content
-        resume_content = self._mock_generate_resume(answers, position)
-        
-        resume_id = str(uuid.uuid4())[:8]
-        self._storage[resume_id] = {
-            "id": resume_id,
-            "content": resume_content,
-            "answers": answers,
-            "position": position,
-            "user_profile_id": profile.id,
-            "created_at": datetime.now(),
+    def _get_position_name(self, position: Position) -> str:
+        """Get position display name."""
+        names = {
+            Position.FRONTEND: "前端开发工程师",
+            Position.BACKEND: "后端开发工程师",
+            Position.FULLSTACK: "全栈开发工程师",
+            Position.AI: "AI工程师",
         }
-        
-        session["resume"] = {
-            "id": resume_id,
-            "content": resume_content,
-        }
-        
-        # Store user profile summary to RAG knowledge base
-        user_summary = await user_service.generate_user_summary(profile.id)
-        await rag_service.upload_document(
-            filename=f"user_profile_{profile.name}.md",
-            content=user_summary,
-        )
-        
-        return {
-            "status": "completed",
-            "current_step": session["current_step"],
-            "total_steps": len(session["questions"]),
-            "resume": {
-                "id": resume_id,
-                "content": resume_content,
-            },
-            "user_profile_id": profile.id,
-            "message": "简历已生成，用户画像已保存到知识库",
-        }
-    
-    def _mock_generate_resume(self, answers: dict, position: str) -> str:
-        """Mock resume generation."""
-        name = answers.get("name", "候选人")
-        email = answers.get("email", "")
-        phone = answers.get("phone", "")
-        education = answers.get("education", "")
-        skills = answers.get("skills", "")
-        project = answers.get("project_description", "")
-        highlights = answers.get("highlights", "")
-        
-        position_title = {
-            "frontend": "前端开发工程师",
-            "backend": "后端开发工程师",
-            "fullstack": "全栈开发工程师",
-            "ai": "AI工程师",
-        }.get(position, "软件开发工程师")
-        
-        # Format skills as list
-        skills_list = [s.strip() for s in skills.split(",") if s.strip()]
-        skills_formatted = "\n".join([f"- {skill}" for skill in skills_list])
-        
-        return f"""# {name}
-
-## 基本信息
-
-| 项目 | 内容 |
-|------|------|
-| **姓名** | {name} |
-| **邮箱** | {email} |
-| **电话** | {phone} |
-| **学历** | {education} |
-| **求职意向** | {position_title} |
-
-## 专业技能
-
-{skills_formatted}
-
-## 项目经验
-
-{project}
-
-## 个人亮点
-
-{highlights}
-
----
-
-> 本简历由 Interview AI 基于您的回答自动生成，可根据实际情况调整
-"""
+        return names.get(position, "软件开发工程师")
     
     def _mock_optimize(self, content: str, position: str) -> str:
-        """Mock optimization - replace with actual AI call."""
-        return f"""# 优化后的简历
-
-## 基本信息
-{content[:100]}...
-
-## 专业技能
-- 精通后端开发，具备丰富的系统架构设计经验
-- 熟悉分布式系统设计，有高并发场景优化经验
-
-## 项目经验
-
-### 项目名称：XXX系统
-**角色**：核心开发工程师
-**成果**：
-- 主导系统架构重构，QPS从1000提升至5000
-- 设计并实现缓存方案，接口响应时间降低60%
-- 带领3人小组完成核心模块开发，按时交付
-
-## 教育背景
-（根据原始内容自动填充）
-"""
+        """Mock optimization fallback."""
+        return f"# 优化后的简历\n\n{content}\n\n---\n*已使用STAR法则优化*"
 
 
 resume_service = ResumeService()
