@@ -259,6 +259,9 @@ interview-ai/
 | POST | `/generate/start` | 开始AI对话生成简历 |
 | POST | `/generate/chat` | 发送对话消息 |
 | GET | `/generate/status/{session_id}` | 获取生成状态 |
+| GET | `/generate/sessions` | 获取历史对话列表 |
+| POST | `/export/pdf` | 导出简历为PDF |
+| GET | `/export/pdf/{resume_id}` | 根据ID导出PDF |
 
 **对话式生成流程：**
 
@@ -325,6 +328,44 @@ interview-ai/
     }
   ]
 }
+```
+
+**历史对话列表：**
+
+```typescript
+// GET /api/resume/generate/sessions
+
+// Response
+[
+  {
+    "session_id": "abc123",
+    "position": "后端开发工程师",
+    "status": "completed",
+    "message_count": 10,
+    "has_resume": true,
+    "created_at": "2024-01-15T10:30:00",
+    "preview": "你好！我是你的简历顾问..."
+  },
+  {
+    "session_id": "def456",
+    "position": "前端开发工程师",
+    "status": "in_progress",
+    "message_count": 5,
+    "has_resume": false,
+    "created_at": "2024-01-15T11:00:00",
+    "preview": "你好！我是你的简历顾问..."
+  }
+]
+```
+
+**PDF导出：**
+
+```typescript
+// POST /api/resume/export/pdf?content=简历内容
+// Response: application/pdf (二进制流)
+
+// GET /api/resume/export/pdf/{resume_id}
+// Response: application/pdf (二进制流)
 ```
 
 #### RAG问答模块 `/api/rag`
