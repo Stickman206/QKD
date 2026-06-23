@@ -21,6 +21,9 @@ import {
   User,
   Loader2,
   Check,
+  History,
+  Clock,
+  ArrowRight,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { ResumeOptimizeResponse, Position } from "@/types";
@@ -30,6 +33,16 @@ interface ChatMessage {
   content: string;
   resumeContent?: string;
   showActions?: boolean;
+}
+
+interface Session {
+  session_id: string;
+  position: string;
+  status: string;
+  message_count: number;
+  has_resume: boolean;
+  created_at: string;
+  preview: string;
 }
 
 export default function ResumePage() {
@@ -43,7 +56,7 @@ export default function ResumePage() {
       </div>
 
       <Tabs defaultValue="generate" className="w-full">
-        <TabsList className="grid w-full grid-cols-2">
+        <TabsList className="grid w-full grid-cols-3">
           <TabsTrigger value="generate" className="flex items-center gap-2">
             <Sparkles className="h-4 w-4" />
             AI对话生成
@@ -51,6 +64,10 @@ export default function ResumePage() {
           <TabsTrigger value="optimize" className="flex items-center gap-2">
             <Wand2 className="h-4 w-4" />
             简历优化
+          </TabsTrigger>
+          <TabsTrigger value="history" className="flex items-center gap-2">
+            <History className="h-4 w-4" />
+            历史对话
           </TabsTrigger>
         </TabsList>
 
@@ -61,8 +78,172 @@ export default function ResumePage() {
         <TabsContent value="optimize">
           <ResumeOptimizer />
         </TabsContent>
+
+        <TabsContent value="history">
+          <SessionHistory />
+        </TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+// ===== Session History Component =====
+
+function SessionHistory() {
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedSession, setSelectedSession] = useState<string | null>(null);
+  const [sessionDetail, setSessionDetail] = useState<any>(null);
+
+  useEffect(() => {
+    loadSessions();
+  }, []);
+
+  const loadSessions = async () => {
+    try {
+      const data = await api.resume.listSessions();
+      setSessions(data);
+    } catch (error) {
+      console.error("Failed to load sessions:", error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadSessionDetail = async (sessionId: string) => {
+    try {
+      const detail = await api.resume.getGenerationStatus(sessionId);
+      setSessionDetail(detail);
+      setSelectedSession(sessionId);
+    } catch (error) {
+      console.error("Failed to load session detail:", error);
+    }
+  };
+
+  const formatDate = (dateStr: string) => {
+    const date = new Date(dateStr);
+    return date.toLocaleString("zh-CN");
+  };
+
+  if (loading) {
+    return (
+      <Card>
+        <CardContent className="flex items-center justify-center py-12">
+          <Loader2 className="h-8 w-8 animate-spin" />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (selectedSession && sessionDetail) {
+    return (
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle>对话详情</CardTitle>
+              <CardDescription>会话ID: {selectedSession}</CardDescription>
+            </div>
+            <Button variant="outline" onClick={() => setSelectedSession(null)}>
+              返回列表
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <ScrollArea className="h-[500px]">
+            <div className="space-y-4">
+              {sessionDetail.messages?.map((msg: any, index: number) => (
+                <div
+                  key={index}
+                  className={`flex gap-3 ${
+                    msg.role === "user" ? "justify-end" : "justify-start"
+                  }`}
+                >
+                  {msg.role === "assistant" && (
+                    <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+                      <Bot className="h-4 w-4 text-primary" />
+                    </div>
+                  )}
+                  <div
+                    className={`max-w-[80%] rounded-lg p-3 ${
+                      msg.role === "user"
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-muted"
+                    }`}
+                  >
+                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                  </div>
+                  {msg.role === "user" && (
+                    <div className="w-8 h-8 rounded-full bg-secondary flex items-center justify-center flex-shrink-0">
+                      <User className="h-4 w-4" />
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </ScrollArea>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>历史对话</CardTitle>
+        <CardDescription>查看之前的简历生成对话记录</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {sessions.length === 0 ? (
+          <div className="text-center py-12 text-muted-foreground">
+            <History className="h-12 w-12 mx-auto mb-4" />
+            <p>暂无历史对话</p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {sessions.map((session) => (
+              <Card
+                key={session.session_id}
+                className="cursor-pointer hover:shadow-md transition-shadow"
+                onClick={() => loadSessionDetail(session.session_id)}
+              >
+                <CardContent className="p-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
+                        <Bot className="h-5 w-5 text-primary" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium">{session.position}</span>
+                          <Badge variant={session.status === "completed" ? "default" : "secondary"}>
+                            {session.status === "completed" ? "已完成" : "进行中"}
+                          </Badge>
+                          {session.has_resume && (
+                            <Badge variant="outline">
+                              <FileText className="h-3 w-3 mr-1" />
+                              已生成简历
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-sm text-muted-foreground mt-1">
+                          {session.preview}...
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <Clock className="h-4 w-4" />
+                      {formatDate(session.created_at)}
+                      <ArrowRight className="h-4 w-4" />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -113,7 +294,6 @@ function ResumeGenerator() {
       const result = await api.resume.chat(sessionId, userMessage);
 
       if (result.status === "completed") {
-        // 简历生成完成，在聊天中显示导出选项
         setMessages((prev) => [
           ...prev,
           {
@@ -189,7 +369,6 @@ function ResumeGenerator() {
     setMessages([]);
   };
 
-  // Step 1: Select position
   if (step === "select") {
     return (
       <Card>
@@ -243,7 +422,6 @@ function ResumeGenerator() {
     );
   }
 
-  // Step 2: Chat with AI
   return (
     <Card className="h-[calc(100vh-250px)]">
       <CardHeader className="border-b">
@@ -268,7 +446,6 @@ function ResumeGenerator() {
       </CardHeader>
       
       <CardContent className="p-0 flex flex-col h-[calc(100%-120px)]">
-        {/* Messages Area */}
         <ScrollArea className="flex-1 p-4">
           <div className="space-y-4">
             {messages.map((msg, index) => (
@@ -292,7 +469,6 @@ function ResumeGenerator() {
                 >
                   <p className="whitespace-pre-wrap">{msg.content}</p>
                   
-                  {/* Action buttons for completed resume */}
                   {msg.showActions && msg.resumeContent && (
                     <div className="mt-4 pt-4 border-t flex flex-wrap gap-2">
                       <Button
@@ -344,7 +520,6 @@ function ResumeGenerator() {
           </div>
         </ScrollArea>
 
-        {/* Input Area */}
         <div className="border-t p-4">
           <div className="flex gap-2">
             <Textarea
@@ -446,7 +621,6 @@ function ResumeOptimizer() {
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      {/* Left: Input */}
       <Card>
         <CardHeader>
           <CardTitle>简历内容</CardTitle>
@@ -483,7 +657,6 @@ function ResumeOptimizer() {
         </CardContent>
       </Card>
 
-      {/* Right: Preview */}
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">

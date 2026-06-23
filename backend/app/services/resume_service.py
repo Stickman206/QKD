@@ -167,6 +167,24 @@ class ResumeService:
             "resume": session.get("resume_content"),
         }
     
+    async def list_sessions(self) -> list[dict]:
+        """List all generation sessions."""
+        sessions = []
+        for session_id, session in self._generation_sessions.items():
+            sessions.append({
+                "session_id": session_id,
+                "position": session.get("position_name", ""),
+                "status": session["status"],
+                "message_count": len(session["messages"]),
+                "has_resume": "resume_content" in session,
+                "created_at": session["created_at"].isoformat(),
+                "preview": session["messages"][0]["content"][:50] if session["messages"] else "",
+            })
+        
+        # Sort by created_at descending
+        sessions.sort(key=lambda x: x["created_at"], reverse=True)
+        return sessions
+    
     async def optimize(self, request: ResumeOptimizeRequest) -> ResumeOptimizeResponse:
         """Optimize resume using AI."""
         resume_id = str(uuid.uuid4())[:8]

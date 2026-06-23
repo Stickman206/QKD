@@ -91,6 +91,11 @@ export const api = {
       });
     },
 
+    // Sessions
+    listSessions: async () => {
+      return fetchAPI("/api/resume/generate/sessions");
+    },
+
     // PDF Export
     exportPdf: async (resumeId: string) => {
       const response = await fetch(`${API_BASE}/api/resume/export/pdf/${resumeId}`);

@@ -99,6 +99,12 @@ async def answer_generation_question(request: ResumeGenerationAnswer):
     return result
 
 
+@router.get("/generate/sessions")
+async def list_sessions():
+    """List all generation sessions."""
+    return await resume_service.list_sessions()
+
+
 # ===== PDF Export Endpoints =====
 
 @router.get("/export/pdf/{resume_id}")
