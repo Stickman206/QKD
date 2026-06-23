@@ -24,6 +24,11 @@ import {
   History,
   Clock,
   ArrowRight,
+  Github,
+  FolderOpen,
+  Plus,
+  X,
+  Edit,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { ResumeOptimizeResponse, Position } from "@/types";
@@ -31,6 +36,7 @@ import type { ResumeOptimizeResponse, Position } from "@/types";
 interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  timestamp: Date;
   resumeContent?: string;
   showActions?: boolean;
 }
@@ -45,13 +51,24 @@ interface Session {
   preview: string;
 }
 
+interface Project {
+  id: string;
+  name: string;
+  description: string;
+  tech_stack: string[];
+  role: string;
+  achievements: string[];
+  github_url?: string;
+  source: "github" | "local";
+}
+
 export default function ResumePage() {
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold">智能简历工坊</h1>
         <p className="text-muted-foreground">
-          通过AI对话生成专属简历，或优化现有简历
+          通过AI对话生成专属简历，支持导入GitHub项目
         </p>
       </div>
 
@@ -247,7 +264,7 @@ function SessionHistory() {
   );
 }
 
-// ===== Resume Generator Component (Conversational AI) =====
+// ===== Resume Generator Component =====
 
 function ResumeGenerator() {
   const [step, setStep] = useState<"select" | "chat">("select");
@@ -256,6 +273,9 @@ function ResumeGenerator() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputValue, setInputValue] = useState("");
   const [loading, setLoading] = useState(false);
+  const [resumeContent, setResumeContent] = useState<string>("");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [showProjectDialog, setShowProjectDialog] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -272,7 +292,7 @@ function ResumeGenerator() {
       const result = await api.resume.startGeneration(position);
       setSessionId(result.session_id);
       setMessages([
-        { role: "assistant", content: result.message },
+        { role: "assistant", content: result.message, timestamp: new Date() },
       ]);
       setStep("chat");
     } catch (error) {
@@ -287,33 +307,33 @@ function ResumeGenerator() {
 
     const userMessage = inputValue.trim();
     setInputValue("");
-    setMessages((prev) => [...prev, { role: "user", content: userMessage }]);
+    setMessages((prev) => [...prev, { role: "user", content: userMessage, timestamp: new Date() }]);
     setLoading(true);
 
     try {
       const result = await api.resume.chat(sessionId, userMessage);
 
       if (result.status === "completed") {
+        const resumeText = result.resume?.content || "";
+        setResumeContent(resumeText);
         setMessages((prev) => [
           ...prev,
           {
             role: "assistant",
-            content: result.message + "\n\n以下是你的简历预览：\n\n---\n\n" + result.resume?.content,
-            resumeContent: result.resume?.content,
+            content: result.message,
+            timestamp: new Date(),
+            resumeContent: resumeText,
             showActions: true,
           },
         ]);
       } else {
-        setMessages((prev) => [
-          ...prev,
-          { role: "assistant", content: result.message },
-        ]);
+        setMessages((prev) => [...prev, { role: "assistant", content: result.message, timestamp: new Date() }]);
       }
     } catch (error) {
       console.error("Failed to send message:", error);
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", content: "抱歉，出现了错误，请重试。" },
+        { role: "assistant", content: "抱歉，出现了错误，请重试。", timestamp: new Date() },
       ]);
     } finally {
       setLoading(false);
@@ -363,12 +383,27 @@ function ResumeGenerator() {
     }
   };
 
+  const handleAddProject = (project: Project) => {
+    setProjects((prev) => [...prev, project]);
+    setShowProjectDialog(false);
+    // 自动发送项目信息到聊天
+    const projectMsg = `我添加了一个项目：${project.name}\n描述：${project.description}\n技术栈：${project.tech_stack.join(", ")}\n角色：${project.role}\n成果：${project.achievements.join(", ")}`;
+    setInputValue(projectMsg);
+  };
+
+  const handleRemoveProject = (projectId: string) => {
+    setProjects((prev) => prev.filter((p) => p.id !== projectId));
+  };
+
   const handleRestart = () => {
     setStep("select");
     setSessionId(null);
     setMessages([]);
+    setResumeContent("");
+    setProjects([]);
   };
 
+  // 选择岗位页面
   if (step === "select") {
     return (
       <Card>
@@ -422,132 +457,339 @@ function ResumeGenerator() {
     );
   }
 
+  // 聊天页面 - 左右分栏布局
   return (
-    <Card className="h-[calc(100vh-250px)]">
-      <CardHeader className="border-b">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Bot className="h-5 w-5 text-primary" />
-            <CardTitle>简历顾问</CardTitle>
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 h-[calc(100vh-250px)]">
+      {/* 左侧：聊天区 */}
+      <Card className="lg:col-span-2 flex flex-col">
+        <CardHeader className="border-b py-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Bot className="h-5 w-5 text-primary" />
+              <CardTitle className="text-lg">简历顾问</CardTitle>
+              <Badge variant="outline">
+                {position === "frontend" && "前端开发"}
+                {position === "backend" && "后端开发"}
+                {position === "fullstack" && "全栈开发"}
+                {position === "ai" && "AI工程师"}
+              </Badge>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setShowProjectDialog(true)}>
+                <Plus className="h-4 w-4 mr-1" />
+                添加项目
+              </Button>
+              <Button variant="outline" size="sm" onClick={handleRestart}>
+                重新开始
+              </Button>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Badge variant="outline">
-              {position === "frontend" && "前端开发"}
-              {position === "backend" && "后端开发"}
-              {position === "fullstack" && "全栈开发"}
-              {position === "ai" && "AI工程师"}
-            </Badge>
-            <Button variant="outline" size="sm" onClick={handleRestart}>
-              重新开始
-            </Button>
-          </div>
-        </div>
-        <CardDescription>通过对话告诉我你的经历，我会为你生成专业简历</CardDescription>
-      </CardHeader>
-      
-      <CardContent className="p-0 flex flex-col h-[calc(100%-120px)]">
-        <ScrollArea className="flex-1 p-4">
-          <div className="space-y-4">
-            {messages.map((msg, index) => (
-              <div
-                key={index}
-                className={`flex gap-3 ${
-                  msg.role === "user" ? "justify-end" : "justify-start"
-                }`}
-              >
-                {msg.role === "assistant" && (
-                  <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-                    <Bot className="h-4 w-4 text-primary" />
-                  </div>
-                )}
+        </CardHeader>
+        
+        <CardContent className="flex-1 p-0 overflow-hidden flex flex-col">
+          {/* 消息区 */}
+          <ScrollArea className="flex-1 p-4">
+            <div className="space-y-4">
+              {messages.map((msg, index) => (
                 <div
-                  className={`max-w-[80%] rounded-lg p-3 ${
-                    msg.role === "user"
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted"
+                  key={index}
+                  className={`flex gap-3 ${
+                    msg.role === "user" ? "justify-end" : "justify-start"
                   }`}
                 >
-                  <p className="whitespace-pre-wrap">{msg.content}</p>
-                  
-                  {msg.showActions && msg.resumeContent && (
-                    <div className="mt-4 pt-4 border-t flex flex-wrap gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleCopy(msg.resumeContent!)}
-                      >
-                        <Copy className="h-4 w-4 mr-1" />
-                        复制内容
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleExportMd(msg.resumeContent!)}
-                      >
-                        <FileText className="h-4 w-4 mr-1" />
-                        导出 Markdown
-                      </Button>
-                      <Button
-                        variant="default"
-                        size="sm"
-                        onClick={() => handleExportPdf(msg.resumeContent!)}
-                        disabled={loading}
-                      >
-                        <Download className="h-4 w-4 mr-1" />
-                        {loading ? "导出中..." : "导出 PDF"}
-                      </Button>
+                  {msg.role === "assistant" && (
+                    <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+                      <Bot className="h-4 w-4 text-primary" />
+                    </div>
+                  )}
+                  <div className={`max-w-[80%] ${msg.role === "user" ? "order-1" : ""}`}>
+                    <div
+                      className={`rounded-lg p-3 ${
+                        msg.role === "user"
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted"
+                      }`}
+                    >
+                      <p className="whitespace-pre-wrap text-sm">{msg.content}</p>
+                    </div>
+                    <div className={`text-xs text-muted-foreground mt-1 ${msg.role === "user" ? "text-right" : ""}`}>
+                      {msg.timestamp.toLocaleTimeString("zh-CN")}
+                    </div>
+                    
+                    {/* 导出按钮 */}
+                    {msg.showActions && msg.resumeContent && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button variant="outline" size="sm" onClick={() => handleCopy(msg.resumeContent!)}>
+                          <Copy className="h-4 w-4 mr-1" />
+                          复制
+                        </Button>
+                        <Button variant="outline" size="sm" onClick={() => handleExportMd(msg.resumeContent!)}>
+                          <FileText className="h-4 w-4 mr-1" />
+                          导出MD
+                        </Button>
+                        <Button variant="default" size="sm" onClick={() => handleExportPdf(msg.resumeContent!)} disabled={loading}>
+                          <Download className="h-4 w-4 mr-1" />
+                          {loading ? "导出中..." : "导出PDF"}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  {msg.role === "user" && (
+                    <div className="w-8 h-8 rounded-full bg-secondary flex items-center justify-center flex-shrink-0 order-2">
+                      <User className="h-4 w-4" />
                     </div>
                   )}
                 </div>
-                {msg.role === "user" && (
-                  <div className="w-8 h-8 rounded-full bg-secondary flex items-center justify-center flex-shrink-0">
-                    <User className="h-4 w-4" />
+              ))}
+              {loading && (
+                <div className="flex gap-3 justify-start">
+                  <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+                    <Bot className="h-4 w-4 text-primary" />
                   </div>
-                )}
+                  <div className="bg-muted rounded-lg p-3">
+                    <div className="flex items-center gap-2">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span className="text-sm">思考中...</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+          </ScrollArea>
+
+          {/* 项目标签区 */}
+          {projects.length > 0 && (
+            <div className="border-t px-4 py-2">
+              <div className="flex flex-wrap gap-2">
+                {projects.map((project) => (
+                  <Badge key={project.id} variant="secondary" className="flex items-center gap-1">
+                    {project.source === "github" ? <Github className="h-3 w-3" /> : <FolderOpen className="h-3 w-3" />}
+                    {project.name}
+                    <button
+                      onClick={() => handleRemoveProject(project.id)}
+                      className="ml-1 hover:text-destructive"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </Badge>
+                ))}
               </div>
-            ))}
-            {loading && (
-              <div className="flex gap-3 justify-start">
-                <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-                  <Bot className="h-4 w-4 text-primary" />
-                </div>
-                <div className="bg-muted rounded-lg p-3">
+            </div>
+          )}
+
+          {/* 输入区 */}
+          <div className="border-t p-4">
+            <div className="flex gap-2">
+              <Textarea
+                placeholder="输入你的回答..."
+                value={inputValue}
+                onChange={(e) => setInputValue(e.target.value)}
+                onKeyDown={handleKeyDown}
+                className="min-h-[60px] resize-none"
+                disabled={loading}
+              />
+              <Button
+                onClick={handleSendMessage}
+                disabled={!inputValue.trim() || loading}
+                className="px-4"
+              >
+                {loading ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
-                </div>
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground mt-2">
+              按 Enter 发送，Shift + Enter 换行
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 右侧：简历预览 */}
+      <Card className="flex flex-col">
+        <CardHeader className="border-b py-3">
+          <CardTitle className="text-lg">简历预览</CardTitle>
+        </CardHeader>
+        <CardContent className="flex-1 overflow-hidden p-0">
+          <ScrollArea className="h-full p-4">
+            {resumeContent ? (
+              <div className="prose prose-sm max-w-none">
+                <pre className="whitespace-pre-wrap text-sm">{resumeContent}</pre>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
+                <FileText className="h-12 w-12 mb-4" />
+                <p className="text-sm">开始对话后，简历将在这里实时预览</p>
               </div>
             )}
-            <div ref={messagesEndRef} />
-          </div>
-        </ScrollArea>
+          </ScrollArea>
+        </CardContent>
+      </Card>
 
-        <div className="border-t p-4">
-          <div className="flex gap-2">
-            <Textarea
-              placeholder="输入你的回答..."
-              value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
-              onKeyDown={handleKeyDown}
-              className="min-h-[60px] resize-none"
-              disabled={loading}
-            />
-            <Button
-              onClick={handleSendMessage}
-              disabled={!inputValue.trim() || loading}
-              className="px-4"
-            >
-              {loading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4" />
-              )}
+      {/* 项目添加对话框 */}
+      {showProjectDialog && (
+        <ProjectDialog
+          onClose={() => setShowProjectDialog(false)}
+          onAdd={handleAddProject}
+        />
+      )}
+    </div>
+  );
+}
+
+// ===== 项目添加对话框 =====
+
+function ProjectDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (project: Project) => void }) {
+  const [source, setSource] = useState<"github" | "local">("local");
+  const [githubUrl, setGithubUrl] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [form, setForm] = useState({
+    name: "",
+    description: "",
+    tech_stack: "",
+    role: "",
+    achievements: "",
+  });
+
+  const handleGithubImport = async () => {
+    if (!githubUrl.trim()) return;
+    setLoading(true);
+    // Mock GitHub import
+    setTimeout(() => {
+      const project: Project = {
+        id: Date.now().toString(),
+        name: githubUrl.split("/").pop() || "github-project",
+        description: "从GitHub导入的项目",
+        tech_stack: ["TypeScript", "React", "Node.js"],
+        role: "开发者",
+        achievements: ["获得100+ Stars"],
+        github_url: githubUrl,
+        source: "github",
+      };
+      onAdd(project);
+      setLoading(false);
+    }, 1000);
+  };
+
+  const handleLocalSubmit = () => {
+    if (!form.name.trim()) return;
+    const project: Project = {
+      id: Date.now().toString(),
+      name: form.name,
+      description: form.description,
+      tech_stack: form.tech_stack.split(",").map((s) => s.trim()).filter(Boolean),
+      role: form.role,
+      achievements: form.achievements.split(",").map((s) => s.trim()).filter(Boolean),
+      source: "local",
+    };
+    onAdd(project);
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+      <Card className="w-[500px] max-h-[80vh] overflow-auto">
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle>添加项目</CardTitle>
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              <X className="h-4 w-4" />
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground mt-2">
-            按 Enter 发送，Shift + Enter 换行
-          </p>
-        </div>
-      </CardContent>
-    </Card>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex gap-2">
+            <Button
+              variant={source === "github" ? "default" : "outline"}
+              onClick={() => setSource("github")}
+              className="flex-1"
+            >
+              <Github className="h-4 w-4 mr-2" />
+              GitHub导入
+            </Button>
+            <Button
+              variant={source === "local" ? "default" : "outline"}
+              onClick={() => setSource("local")}
+              className="flex-1"
+            >
+              <FolderOpen className="h-4 w-4 mr-2" />
+              本地项目
+            </Button>
+          </div>
+
+          {source === "github" ? (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label>GitHub仓库URL</Label>
+                <Input
+                  placeholder="https://github.com/username/repo"
+                  value={githubUrl}
+                  onChange={(e) => setGithubUrl(e.target.value)}
+                />
+              </div>
+              <Button onClick={handleGithubImport} disabled={!githubUrl.trim() || loading} className="w-full">
+                {loading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    导入中...
+                  </>
+                ) : (
+                  "导入项目"
+                )}
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label>项目名称 *</Label>
+                <Input
+                  placeholder="例如：电商平台后端"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>项目描述</Label>
+                <Textarea
+                  placeholder="简要描述项目功能和目标..."
+                  value={form.description}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>技术栈（逗号分隔）</Label>
+                <Input
+                  placeholder="Python, FastAPI, PostgreSQL, Redis"
+                  value={form.tech_stack}
+                  onChange={(e) => setForm({ ...form, tech_stack: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>你的角色</Label>
+                <Input
+                  placeholder="例如：后端开发工程师"
+                  value={form.role}
+                  onChange={(e) => setForm({ ...form, role: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>主要成果（逗号分隔）</Label>
+                <Textarea
+                  placeholder="QPS提升50%, 用户量增长10倍..."
+                  value={form.achievements}
+                  onChange={(e) => setForm({ ...form, achievements: e.target.value })}
+                />
+              </div>
+              <Button onClick={handleLocalSubmit} disabled={!form.name.trim()} className="w-full">
+                添加项目
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 
