@@ -1,6 +1,8 @@
 """Resume router - handles resume API endpoints."""
 
+import io
 from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi.responses import StreamingResponse
 
 from ..models.schemas import (
     ResumeUploadResponse,
@@ -8,10 +10,9 @@ from ..models.schemas import (
     ResumeOptimizeResponse,
     ResumeGenerationStart,
     ResumeGenerationAnswer,
-    GitHubAnalysisRequest,
-    LocalProjectRequest,
 )
 from ..services.resume_service import resume_service
+from ..services.pdf_service import pdf_service
 
 router = APIRouter()
 
@@ -96,3 +97,46 @@ async def answer_generation_question(request: ResumeGenerationAnswer):
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
     return result
+
+
+# ===== PDF Export Endpoints =====
+
+@router.get("/export/pdf/{resume_id}")
+async def export_resume_pdf(resume_id: str):
+    """Export resume as PDF."""
+    resume = await resume_service.get(resume_id)
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    
+    try:
+        pdf_bytes = await pdf_service.generate_resume_pdf(resume["content"])
+        
+        return StreamingResponse(
+            io.BytesIO(pdf_bytes),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f"attachment; filename=resume_{resume_id}.pdf"
+            }
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"PDF generation failed: {str(e)}")
+
+
+@router.post("/export/pdf")
+async def export_resume_pdf_content(content: str):
+    """Export resume content as PDF."""
+    if not content.strip():
+        raise HTTPException(status_code=400, detail="Content cannot be empty")
+    
+    try:
+        pdf_bytes = await pdf_service.generate_resume_pdf(content)
+        
+        return StreamingResponse(
+            io.BytesIO(pdf_bytes),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": "attachment; filename=resume.pdf"
+            }
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"PDF generation failed: {str(e)}")

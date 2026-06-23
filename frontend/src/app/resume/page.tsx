@@ -148,6 +148,28 @@ function ResumeGenerator() {
     }
   };
 
+  const handleExportPdf = async () => {
+    if (!generatedResume) return;
+    
+    setLoading(true);
+    try {
+      const blob = await api.resume.exportPdfFromContent(generatedResume);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "resume.pdf";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("Failed to export PDF:", error);
+      alert("导出PDF失败，请重试");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Step 1: Select position
   if (step === "select") {
     return (
@@ -320,9 +342,9 @@ function ResumeGenerator() {
                 <Copy className="h-4 w-4 mr-1" />
                 复制
               </Button>
-              <Button variant="outline" size="sm">
+              <Button variant="outline" size="sm" onClick={handleExportPdf} disabled={loading}>
                 <Download className="h-4 w-4 mr-1" />
-                导出PDF
+                {loading ? "导出中..." : "导出PDF"}
               </Button>
             </div>
           </div>

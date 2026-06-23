@@ -90,6 +90,22 @@ export const api = {
         body: JSON.stringify({ session_id: sessionId, answer }),
       });
     },
+
+    // PDF Export
+    exportPdf: async (resumeId: string) => {
+      const response = await fetch(`${API_BASE}/api/resume/export/pdf/${resumeId}`);
+      if (!response.ok) throw new Error("Export failed");
+      return response.blob();
+    },
+
+    exportPdfFromContent: async (content: string) => {
+      const response = await fetch(
+        `${API_BASE}/api/resume/export/pdf?content=${encodeURIComponent(content)}`,
+        { method: "POST" }
+      );
+      if (!response.ok) throw new Error("Export failed");
+      return response.blob();
+    },
   },
 
   // ===== RAG =====

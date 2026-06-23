@@ -12,8 +12,8 @@ class Settings(BaseSettings):
     DASHSCOPE_API_KEY: str = ""
     
     # Model Configuration
-    LLM_MODEL_DEFAULT: str = "qwen-plus"
-    LLM_MODEL_DEEP: str = "qwen-max"
+    LLM_MODEL_DEFAULT: str = "qwen3.5-plus"
+    LLM_MODEL_DEEP: str = "qwen3.6-plus"
     LLM_MODEL_LONG: str = "qwen-long"
     ASR_MODEL: str = "sensevoice"
     TTS_MODEL: str = "edge-tts"
