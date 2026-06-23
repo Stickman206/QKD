@@ -14,6 +14,7 @@ class LLMService:
         self.api_key = settings.DASHSCOPE_API_KEY
         self.default_model = settings.LLM_MODEL_DEFAULT
         self.deep_model = settings.LLM_MODEL_DEEP
+        self.embedding_model = settings.EMBEDDING_MODEL
     
     async def chat(
         self,
@@ -46,6 +47,28 @@ class LLMService:
             
             data = response.json()
             return data["choices"][0]["message"]["content"]
+    
+    async def embedding(self, texts: list[str]) -> list[list[float]]:
+        """Get embeddings for texts."""
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                f"{self.BASE_URL}/embeddings",
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": self.embedding_model,
+                    "input": texts,
+                },
+                timeout=60.0,
+            )
+            
+            if response.status_code != 200:
+                raise Exception(f"Embedding API error: {response.text}")
+            
+            data = response.json()
+            return [item["embedding"] for item in data["data"]]
     
     async def chat_stream(
         self,
