@@ -32,6 +32,112 @@ class MessageRole(str, Enum):
     ASSISTANT = "assistant"
 
 
+class Level(str, Enum):
+    JUNIOR = "junior"
+    MID = "mid"
+    SENIOR = "senior"
+
+
+class QuestionType(str, Enum):
+    CONCEPT = "concept"
+    CODING = "coding"
+    SCENARIO = "scenario"
+    PROJECT = "project"
+
+
+class InterviewType(str, Enum):
+    TECHNICAL = "technical"
+    PROJECT = "project"
+    COMPREHENSIVE = "comprehensive"
+
+
+class AdminRole(str, Enum):
+    SUPER_ADMIN = "super_admin"
+    REVIEWER = "reviewer"
+    OPS = "ops"
+
+
+class ReviewStatus(str, Enum):
+    DRAFT = "draft"
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+# ===== Auth Schemas =====
+
+class AuthAnonymousRequest(BaseModel):
+    device_id: str = Field(min_length=36, max_length=36)
+
+
+class AuthTokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    expires_in: int
+    user: dict
+
+
+# ===== Question Schemas =====
+
+class QuestionSummary(BaseModel):
+    id: int
+    question_code: str
+    type: QuestionType
+    category: str
+    subcategory: Optional[str] = None
+    difficulty: Difficulty
+    title: str
+    tags: list[str] = []
+    positions: list[str] = []
+
+
+class QuestionDetail(QuestionSummary):
+    content: str
+    reference_answer: str
+    review_status: str = "approved"
+
+
+# ===== RAG Match / Answer Schemas =====
+
+class RagMatchRequest(BaseModel):
+    count: int = Field(default=10, ge=1, le=50)
+    difficulty: Optional[Difficulty] = None
+    categories: Optional[list[str]] = None
+    exclude_recent_days: int = 14
+
+
+class RagMatchResponse(BaseModel):
+    questions: list[QuestionSummary]
+    match_strategy: str
+
+
+class RagAnswerRequest(BaseModel):
+    question_id: int
+    answer_text: str = Field(min_length=1, max_length=8000)
+    duration_ms: Optional[int] = None
+
+
+class RagAnswerResponse(BaseModel):
+    score: int
+    feedback: str
+    reference_answer: str
+    attempt_no: int
+
+
+# ===== Admin Schemas =====
+
+class AdminLoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class AdminLoginResponse(BaseModel):
+    access_token: str
+    expires_in: int
+    role: str
+    real_name: str
+
+
 # ===== Resume Schemas =====
 
 class ResumeUploadResponse(BaseModel):
@@ -201,6 +307,8 @@ class RAGQueryResponse(BaseModel):
 class InterviewConfig(BaseModel):
     position: Position = Position.BACKEND
     difficulty: Difficulty = Difficulty.MEDIUM
+    interview_type: InterviewType = InterviewType.TECHNICAL
+    level: Level = Level.MID
     language: str = "zh"
     use_cache: bool = True
     model_upgrade_trigger: bool = True
@@ -229,6 +337,56 @@ class InterviewEndResponse(BaseModel):
     duration_seconds: int
     message_count: int
     message: str = "面试已结束"
+
+
+# ===== LLM-driven Interview Schemas (v2.2) =====
+
+class InterviewStartRequest(BaseModel):
+    """Body for POST /api/voice/interview/start."""
+    user_id: str
+    config: InterviewConfig
+    resume_text_override: Optional[str] = None  # Frontend may pass resume text directly
+
+
+class InterviewStartResponse(BaseModel):
+    """Response with the first LLM-generated question."""
+    session_id: str
+    first_question: str
+    first_question_type: str  # "resume_deepdive" | "skill_check" | "scenario" | "complete"
+
+
+class InterviewRespondRequest(BaseModel):
+    """Body for POST /api/voice/interview/respond."""
+    session_id: str
+    answer_text: str = Field(min_length=1, max_length=8000)
+
+
+class InterviewRespondResponse(BaseModel):
+    """LLM scoring + next question (or completion)."""
+    session_id: str
+    score: int
+    feedback: str
+    next_question: str
+    next_question_type: str
+    is_final: bool
+    total_questions: int
+    scores: list[int] = []
+
+
+class InterviewSessionDetail(BaseModel):
+    """Full session summary returned by GET and end endpoints."""
+    session_id: str
+    position: str
+    interview_type: str
+    difficulty: str
+    questions_asked: int
+    scores: list[int] = []
+    feedbacks: list[str] = []
+    average_score: int = 0
+    started_at: Optional[str] = None
+    ended_at: Optional[str] = None
+    status: str = "active"
+    transcript: list[dict] = []  # [{role, content}, ...]
 
 
 # ===== Report Schemas =====

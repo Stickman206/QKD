@@ -2,8 +2,30 @@
 
 export type Difficulty = "easy" | "medium" | "hard";
 export type Position = "frontend" | "backend" | "fullstack" | "ai";
+export type Level = "junior" | "mid" | "senior";
 export type OptimizeLevel = "star" | "professional" | "creative";
 export type MessageRole = "user" | "assistant";
+export type QuestionType = "concept" | "coding" | "scenario" | "project";
+export type InterviewType = "technical" | "project" | "comprehensive";
+export type AdminRole = "super_admin" | "reviewer" | "ops";
+export type ReviewStatus = "draft" | "pending" | "approved" | "rejected";
+
+// ===== Auth Types =====
+
+export interface AuthAnonymousRequest {
+  device_id: string;
+}
+
+export interface AuthTokenResponse {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+  user: UserProfile;
+}
+
+export interface RefreshTokenRequest {
+  refresh_token: string;
+}
 
 // ===== Resume Types =====
 
@@ -75,6 +97,7 @@ export interface UserProfile {
   phone?: string;
   education?: string;
   target_position: Position;
+  level?: Level;
   experience_years?: string;
   skills: string[];
   projects: UserProject[];
@@ -108,8 +131,65 @@ export interface UserProject {
   added_at?: string;
 }
 
-// ===== RAG Types =====
+// ===== RAG / Question Bank Types =====
 
+export interface QuestionSummary {
+  id: number;
+  question_code: string;
+  type: QuestionType;
+  category: string;
+  subcategory?: string;
+  difficulty: Difficulty;
+  title: string;
+  tags: string[];
+  positions: string[];
+}
+
+export interface QuestionDetail extends QuestionSummary {
+  content: string;
+  reference_answer: string;
+  review_status: ReviewStatus;
+}
+
+export interface RagMatchRequest {
+  count?: number;
+  difficulty?: Difficulty;
+  categories?: string[];
+  exclude_recent_days?: number;
+}
+
+export interface RagMatchResponse {
+  questions: QuestionSummary[];
+  match_strategy: string;
+}
+
+export interface RagAnswerRequest {
+  question_id: number;
+  answer_text: string;
+  duration_ms?: number;
+}
+
+export interface RagAnswerResponse {
+  score: number;
+  feedback: string;
+  reference_answer: string;
+  attempt_no: number;
+}
+
+export interface CategoryInfo {
+  category: string;
+  subcategory?: string;
+  count: number;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+// Deprecated but kept for backward compat
 export interface DocumentUploadResponse {
   id: string;
   filename: string;
@@ -149,6 +229,8 @@ export interface RAGQueryResponse {
 export interface InterviewConfig {
   position: Position;
   difficulty: Difficulty;
+  interview_type?: InterviewType;
+  level?: Level;
   language: string;
   use_cache: boolean;
   model_upgrade_trigger: boolean;
@@ -207,44 +289,127 @@ export interface AssessmentReport {
   qa_pairs: QAPair[];
 }
 
+// ===== Admin Types =====
+
+export interface AdminLoginRequest {
+  username: string;
+  password: string;
+}
+
+export interface AdminLoginResponse {
+  access_token: string;
+  expires_in: number;
+  role: AdminRole;
+  real_name: string;
+}
+
 // ===== WebSocket Types =====
 
-export type ClientMessageType = "audio" | "text" | "config" | "ping";
+export type ClientMessageType = "audio" | "text" | "config" | "ping" | "stop";
 export type ServerMessageType =
+  | "ready"
   | "transcript"
-  | "response"
-  | "audio"
-  | "audio_start"
+  | "ai_text"
+  | "ai_audio"
   | "audio_end"
+  | "score"
   | "cache_hit"
+  | "next_question"
   | "error"
+  | "end"
   | "pong";
 
 export interface TranscriptMessage {
   type: "transcript";
   text: string;
   is_final: boolean;
+  seq: number;
 }
 
-export interface ResponseMessage {
-  type: "response";
+export interface AITextMessage {
+  type: "ai_text";
   text: string;
   is_final: boolean;
+  chunk_id: string;
 }
 
-export interface AudioMessage {
-  type: "audio";
-  data: ArrayBuffer;
+export interface AIAudioMessage {
+  type: "ai_audio";
+  chunk_id: string;
+  format: string;
+  data: string;
+  duration_ms: number;
+}
+
+export interface ScoreMessage {
+  type: "score";
+  question_id: number;
+  dimensions: Partial<DimensionScores>;
+  comment: string;
 }
 
 export interface ErrorMessage {
   type: "error";
+  code: string;
   message: string;
+  retryable: boolean;
 }
 
 export type ServerMessage =
   | TranscriptMessage
-  | ResponseMessage
-  | AudioMessage
+  | AITextMessage
+  | AIAudioMessage
+  | ScoreMessage
   | ErrorMessage
-  | { type: "audio_start" | "audio_end" | "cache_hit" | "pong" };
+  | { type: "ready"; session_id: string; first_question: string }
+  | { type: "audio_end"; chunk_id: string }
+  | { type: "cache_hit"; query: string; similarity: number }
+  | { type: "next_question"; index: number; text: string }
+  | { type: "end"; report_id: string }
+  | { type: "pong"; ts: number };
+
+// ===== LLM-driven Interview Types (v2.2) =====
+
+export type InterviewQuestionType =
+  | "resume_deepdive"
+  | "skill_check"
+  | "scenario"
+  | "complete";
+
+export interface InterviewStartRequest {
+  user_id: string;
+  config: InterviewConfig;
+  resume_text_override?: string;
+}
+
+export interface InterviewStartResponse {
+  session_id: string;
+  first_question: string;
+  first_question_type: InterviewQuestionType;
+}
+
+export interface InterviewRespondResponse {
+  session_id: string;
+  score: number;
+  feedback: string;
+  next_question: string;
+  next_question_type: InterviewQuestionType;
+  is_final: boolean;
+  total_questions: number;
+  scores: number[];
+}
+
+export interface InterviewSessionDetail {
+  session_id: string;
+  position: string;
+  interview_type: string;
+  difficulty: string;
+  questions_asked: number;
+  scores: number[];
+  feedbacks: string[];
+  average_score: number;
+  started_at?: string;
+  ended_at?: string;
+  status: string;
+  transcript: { role: "user" | "assistant"; content: string }[];
+}

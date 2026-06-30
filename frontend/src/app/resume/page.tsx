@@ -66,7 +66,7 @@ export default function ResumePage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold">智能简历工坊</h1>
+        <h1 className="text-3xl font-bold gradient-text">智能简历工坊</h1>
         <p className="text-muted-foreground">
           通过AI对话生成专属简历，支持导入GitHub项目
         </p>
@@ -118,7 +118,7 @@ function SessionHistory() {
 
   const loadSessions = async () => {
     try {
-      const data = await api.resume.listSessions();
+      const data = await api.resume.listSessions() as Session[];
       setSessions(data);
     } catch (error) {
       console.error("Failed to load sessions:", error);
@@ -144,9 +144,9 @@ function SessionHistory() {
 
   if (loading) {
     return (
-      <Card>
+      <Card className="glass-card">
         <CardContent className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin" />
+          <Loader2 className="h-8 w-8 animate-spin text-cyan-400" />
         </CardContent>
       </Card>
     );
@@ -154,7 +154,7 @@ function SessionHistory() {
 
   if (selectedSession && sessionDetail) {
     return (
-      <Card>
+      <Card className="glass-card">
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -184,8 +184,8 @@ function SessionHistory() {
                   <div
                     className={`max-w-[80%] rounded-lg p-3 ${
                       msg.role === "user"
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted"
+                        ? "bg-cyan-400/10 border border-cyan-400/20"
+                        : "bg-white/[0.03] border border-white/5"
                     }`}
                   >
                     <p className="whitespace-pre-wrap">{msg.content}</p>
@@ -205,7 +205,7 @@ function SessionHistory() {
   }
 
   return (
-    <Card>
+    <Card className="glass-card">
       <CardHeader>
         <CardTitle>历史对话</CardTitle>
         <CardDescription>查看之前的简历生成对话记录</CardDescription>
@@ -221,7 +221,7 @@ function SessionHistory() {
             {sessions.map((session) => (
               <Card
                 key={session.session_id}
-                className="cursor-pointer hover:shadow-md transition-shadow"
+                className="glass-card cursor-pointer hover:border-cyan-400/30 transition-all"
                 onClick={() => loadSessionDetail(session.session_id)}
               >
                 <CardContent className="p-4">
@@ -289,10 +289,10 @@ function ResumeGenerator() {
   const handleStartChat = async () => {
     setLoading(true);
     try {
-      const result = await api.resume.startGeneration(position);
+      const result = await api.resume.startGeneration(position) as { session_id: string; message?: string };
       setSessionId(result.session_id);
       setMessages([
-        { role: "assistant", content: result.message, timestamp: new Date() },
+        { role: "assistant", content: result.message || "让我们开始吧！", timestamp: new Date() },
       ]);
       setStep("chat");
     } catch (error) {
@@ -311,7 +311,7 @@ function ResumeGenerator() {
     setLoading(true);
 
     try {
-      const result = await api.resume.chat(sessionId, userMessage);
+      const result = await api.resume.chat(sessionId, userMessage) as { status: string; message?: string; resume?: { content?: string } };
 
       if (result.status === "completed") {
         const resumeText = result.resume?.content || "";
@@ -320,14 +320,14 @@ function ResumeGenerator() {
           ...prev,
           {
             role: "assistant",
-            content: result.message,
+            content: result.message || "简历已生成完成！",
             timestamp: new Date(),
             resumeContent: resumeText,
             showActions: true,
           },
         ]);
       } else {
-        setMessages((prev) => [...prev, { role: "assistant", content: result.message, timestamp: new Date() }]);
+        setMessages((prev) => [...prev, { role: "assistant", content: result.message || "请继续回答", timestamp: new Date() }]);
       }
     } catch (error) {
       console.error("Failed to send message:", error);
@@ -406,7 +406,7 @@ function ResumeGenerator() {
   // 选择岗位页面
   if (step === "select") {
     return (
-      <Card>
+      <Card className="glass-card">
         <CardHeader>
           <CardTitle>开始创建简历</CardTitle>
           <CardDescription>选择目标岗位，AI将通过对话帮助你生成专业简历</CardDescription>
@@ -421,8 +421,8 @@ function ResumeGenerator() {
             ].map((pos) => (
               <Card
                 key={pos.value}
-                className={`cursor-pointer transition-all hover:shadow-md ${
-                  position === pos.value ? "border-primary bg-primary/5" : ""
+                className={`glass-card cursor-pointer transition-all hover:border-cyan-400/30 ${
+                  position === pos.value ? "border-cyan-400/50 bg-cyan-400/5" : ""
                 }`}
                 onClick={() => setPosition(pos.value as Position)}
               >
@@ -461,7 +461,7 @@ function ResumeGenerator() {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 h-[calc(100vh-250px)]">
       {/* 左侧：聊天区 */}
-      <Card className="lg:col-span-2 flex flex-col">
+      <Card className="glass-card lg:col-span-2 flex flex-col">
         <CardHeader className="border-b py-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -506,8 +506,8 @@ function ResumeGenerator() {
                     <div
                       className={`rounded-lg p-3 ${
                         msg.role === "user"
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-muted"
+                          ? "bg-cyan-400/10 border border-cyan-400/20"
+                          : "bg-white/[0.03] border border-white/5"
                       }`}
                     >
                       <p className="whitespace-pre-wrap text-sm">{msg.content}</p>
@@ -546,9 +546,9 @@ function ResumeGenerator() {
                   <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
                     <Bot className="h-4 w-4 text-primary" />
                   </div>
-                  <div className="bg-muted rounded-lg p-3">
+                  <div className="bg-white/[0.03] border border-white/5 rounded-lg p-3">
                     <div className="flex items-center gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
                       <span className="text-sm">思考中...</span>
                     </div>
                   </div>
@@ -586,7 +586,7 @@ function ResumeGenerator() {
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
                 onKeyDown={handleKeyDown}
-                className="min-h-[60px] resize-none"
+                className="min-h-[60px] resize-none bg-white/[0.03] border-white/5"
                 disabled={loading}
               />
               <Button
@@ -609,7 +609,7 @@ function ResumeGenerator() {
       </Card>
 
       {/* 右侧：简历预览 */}
-      <Card className="flex flex-col">
+      <Card className="glass-card flex flex-col">
         <CardHeader className="border-b py-3">
           <CardTitle className="text-lg">简历预览</CardTitle>
         </CardHeader>
@@ -689,8 +689,8 @@ function ProjectDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (projec
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <Card className="w-[500px] max-h-[80vh] overflow-auto">
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
+      <Card className="glass-card w-[500px] max-h-[80vh] overflow-auto">
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>添加项目</CardTitle>
@@ -727,6 +727,7 @@ function ProjectDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (projec
                   placeholder="https://github.com/username/repo"
                   value={githubUrl}
                   onChange={(e) => setGithubUrl(e.target.value)}
+                  className="bg-white/[0.03] border-white/5"
                 />
               </div>
               <Button onClick={handleGithubImport} disabled={!githubUrl.trim() || loading} className="w-full">
@@ -748,6 +749,7 @@ function ProjectDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (projec
                   placeholder="例如：电商平台后端"
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  className="bg-white/[0.03] border-white/5"
                 />
               </div>
               <div className="space-y-2">
@@ -756,6 +758,7 @@ function ProjectDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (projec
                   placeholder="简要描述项目功能和目标..."
                   value={form.description}
                   onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  className="bg-white/[0.03] border-white/5"
                 />
               </div>
               <div className="space-y-2">
@@ -764,6 +767,7 @@ function ProjectDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (projec
                   placeholder="Python, FastAPI, PostgreSQL, Redis"
                   value={form.tech_stack}
                   onChange={(e) => setForm({ ...form, tech_stack: e.target.value })}
+                  className="bg-white/[0.03] border-white/5"
                 />
               </div>
               <div className="space-y-2">
@@ -772,6 +776,7 @@ function ProjectDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (projec
                   placeholder="例如：后端开发工程师"
                   value={form.role}
                   onChange={(e) => setForm({ ...form, role: e.target.value })}
+                  className="bg-white/[0.03] border-white/5"
                 />
               </div>
               <div className="space-y-2">
@@ -780,6 +785,7 @@ function ProjectDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (projec
                   placeholder="QPS提升50%, 用户量增长10倍..."
                   value={form.achievements}
                   onChange={(e) => setForm({ ...form, achievements: e.target.value })}
+                  className="bg-white/[0.03] border-white/5"
                 />
               </div>
               <Button onClick={handleLocalSubmit} disabled={!form.name.trim()} className="w-full">
@@ -863,16 +869,16 @@ function ResumeOptimizer() {
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      <Card>
+      <Card className="glass-card">
         <CardHeader>
           <CardTitle>简历内容</CardTitle>
           <CardDescription>上传文件或粘贴文本</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="border-2 border-dashed rounded-lg p-6 text-center">
+          <div className="border-2 border-dashed border-white/10 rounded-lg p-6 text-center">
             <Upload className="h-10 w-10 mx-auto text-muted-foreground mb-3" />
             <Label htmlFor="resume-upload" className="cursor-pointer">
-              <span className="text-primary font-medium">点击上传</span>
+              <span className="text-cyan-400 font-medium">点击上传</span>
               <span className="text-muted-foreground"> 或拖拽文件</span>
             </Label>
             <Input
@@ -887,7 +893,7 @@ function ResumeOptimizer() {
 
           <Textarea
             placeholder="或直接粘贴简历内容..."
-            className="min-h-[200px]"
+            className="min-h-[200px] bg-white/[0.03] border-white/5"
             value={content}
             onChange={(e) => setContent(e.target.value)}
           />
@@ -899,7 +905,7 @@ function ResumeOptimizer() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="glass-card">
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -926,10 +932,10 @@ function ResumeOptimizer() {
               <div className="space-y-2">
                 <h4 className="font-semibold text-sm">优化建议</h4>
                 {optimized.suggestions.map((s, i) => (
-                  <div key={i} className="p-3 bg-muted rounded-lg space-y-1">
+                  <div key={i} className="p-3 bg-white/[0.03] border border-white/5 rounded-lg space-y-1">
                     <Badge variant="outline">{s.section}</Badge>
-                    <p className="text-sm text-red-500 line-through">{s.original}</p>
-                    <p className="text-sm text-green-600">{s.improved}</p>
+                    <p className="text-sm text-red-400 line-through">{s.original}</p>
+                    <p className="text-sm text-emerald-400">{s.improved}</p>
                     <p className="text-xs text-muted-foreground">{s.reason}</p>
                   </div>
                 ))}
@@ -937,7 +943,7 @@ function ResumeOptimizer() {
 
               <div className="space-y-2">
                 <h4 className="font-semibold text-sm">优化后内容</h4>
-                <div className="p-4 bg-muted rounded-lg whitespace-pre-wrap text-sm">
+                <div className="p-4 bg-white/[0.03] border border-white/5 rounded-lg whitespace-pre-wrap text-sm">
                   {optimized.optimized}
                 </div>
               </div>

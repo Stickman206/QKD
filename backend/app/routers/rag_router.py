@@ -1,59 +1,90 @@
-"""RAG router - handles RAG API endpoints."""
+"""RAG router - handles question bank and answer scoring API endpoints."""
 
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 from ..models.schemas import (
-    DocumentUploadResponse,
-    DocumentInfo,
-    RAGQueryRequest,
-    RAGQueryResponse,
+    RagMatchRequest,
+    RagMatchResponse,
+    RagAnswerRequest,
+    RagAnswerResponse,
+    QuestionDetail,
+    Difficulty,
 )
 from ..services.rag_service import rag_service
 
 router = APIRouter()
 
 
-@router.post("/documents/upload", response_model=DocumentUploadResponse)
-async def upload_document(file: UploadFile = File(...)):
-    """Upload a document for indexing."""
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="No file provided")
-    
-    content = await file.read()
-    text = content.decode("utf-8", errors="ignore")
-    
-    return await rag_service.upload_document(file.filename, text)
+@router.post("/match", response_model=RagMatchResponse)
+async def match_questions(request: RagMatchRequest):
+    """Match questions based on user profile and filters."""
+    result = await rag_service.match_questions(
+        count=request.count,
+        difficulty=request.difficulty.value if request.difficulty else None,
+        categories=request.categories,
+    )
+    return result
 
 
-@router.get("/documents", response_model=list[DocumentInfo])
-async def list_documents():
-    """List all indexed documents."""
-    return await rag_service.list_documents()
+@router.get("/categories")
+async def get_categories():
+    """Get list of categories with subcategory and count."""
+    return await rag_service.get_categories()
 
 
-@router.delete("/documents/{doc_id}")
-async def delete_document(doc_id: str):
-    """Delete a document."""
-    success = await rag_service.delete_document(doc_id)
-    if not success:
-        raise HTTPException(status_code=404, detail="Document not found")
-    return {"message": "Document deleted", "id": doc_id}
+@router.get("/questions")
+async def list_questions(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    category: str | None = None,
+    difficulty: Difficulty | None = None,
+    type: str | None = None,
+    position: str | None = Query(default=None, description="Filter by target position (frontend/backend/fullstack/ai)"),
+    skills: str | None = Query(default=None, description="Comma-separated skills to rank questions by tag overlap"),
+):
+    """Get paginated list of questions with optional filters.
+
+    When `position` is provided, questions are filtered to those tagged for that
+    position (or general questions with no position tag). When `skills` is
+    provided, questions are ranked by tag overlap with the user's skills.
+    """
+    user_skills = [s.strip() for s in skills.split(",") if s.strip()] if skills else None
+    return await rag_service.get_questions(
+        page=page,
+        page_size=page_size,
+        category=category,
+        difficulty=difficulty.value if difficulty else None,
+        qtype=type,
+        position=position,
+        user_skills=user_skills,
+    )
 
 
-@router.post("/query", response_model=RAGQueryResponse)
-async def query_knowledge_base(request: RAGQueryRequest):
-    """Query the knowledge base using RAG."""
-    if not request.question.strip():
-        raise HTTPException(status_code=400, detail="Question cannot be empty")
-    
-    return await rag_service.query(request)
+@router.get("/questions/{question_id}", response_model=QuestionDetail)
+async def get_question(question_id: int):
+    """Get a single question by ID."""
+    question = await rag_service.get_question(question_id)
+    if not question:
+        raise HTTPException(status_code=404, detail="Question not found")
+    return question
 
 
-@router.get("/sources")
-async def list_sources():
-    """List available knowledge sources."""
-    docs = await rag_service.list_documents()
-    return {
-        "sources": [doc.filename for doc in docs],
-        "count": len(docs),
-    }
+@router.post("/answer", response_model=RagAnswerResponse)
+async def score_answer(request: RagAnswerRequest):
+    """Score an answer for a specific question."""
+    try:
+        result = await rag_service.score_answer(
+            question_id=request.question_id,
+            answer_text=request.answer_text,
+            duration_ms=request.duration_ms,
+        )
+        return result
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Question not found")
+
+
+@router.get("/recommend")
+async def recommend_questions(user_id: str = Query(...)):
+    """Get recommended questions for weak areas."""
+    questions = await rag_service.get_recommendations(user_id)
+    return {"questions": questions, "user_id": user_id}

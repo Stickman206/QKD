@@ -4,6 +4,9 @@ import uuid
 from datetime import datetime
 from typing import AsyncGenerator
 
+import edge_tts
+
+from ..config import settings
 from ..models.schemas import (
     InterviewConfig,
     InterviewSession,
@@ -14,11 +17,37 @@ from ..models.schemas import (
 
 class VoiceService:
     """Service for voice interview operations."""
-    
+
     def __init__(self):
         self._sessions: dict[str, dict] = {}
         self._messages: dict[str, list[dict]] = {}
-    
+
+    async def synthesize_speech(
+        self,
+        text: str,
+        voice: str | None = None,
+        rate: str | None = None,
+        pitch: str | None = None,
+    ) -> bytes:
+        """Synthesize text to speech using edge-tts. Returns MP3 bytes.
+
+        Args:
+            text: The text to synthesize.
+            voice: Edge-tts voice name (e.g. "zh-CN-XiaoxiaoNeural"). Defaults to settings.TTS_VOICE.
+            rate: Speech rate adjustment, e.g. "+5%", "-10%". Defaults to settings.TTS_RATE.
+            pitch: Pitch adjustment, e.g. "+2Hz", "-3Hz". Defaults to settings.TTS_PITCH.
+        """
+        voice = voice or settings.TTS_VOICE
+        rate = rate or settings.TTS_RATE
+        pitch = pitch or settings.TTS_PITCH
+
+        communicate = edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch)
+        chunks: list[bytes] = []
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio":
+                chunks.append(chunk["data"])
+        return b"".join(chunks)
+
     async def create_session(self, config: InterviewConfig) -> InterviewSession:
         """Create a new interview session."""
         session_id = str(uuid.uuid4())[:8]

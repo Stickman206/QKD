@@ -1,4 +1,9 @@
-"""LLM service - handles interactions with DashScope API."""
+"""LLM service - handles interactions with the LLM provider.
+
+v2.2: Switched from DashScope to OpenRouter (Qwen quota exhausted). OpenRouter
+exposes an OpenAI-compatible /chat/completions endpoint, so the HTTP call
+shape is the same; only the base URL and model names change.
+"""
 
 from typing import AsyncGenerator
 import httpx
@@ -6,16 +11,18 @@ from ..config import settings
 
 
 class LLMService:
-    """Service for LLM operations using DashScope API."""
-    
-    BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-    
+    """Service for LLM operations via OpenRouter (or any OpenAI-compatible API)."""
+
     def __init__(self):
-        self.api_key = settings.DASHSCOPE_API_KEY
+        # v2.2: Use OpenRouter. Falls back to DashScope URL only if
+        # OPENROUTER_API_KEY is missing AND DASHSCOPE_API_KEY is set
+        # (legacy path). In practice the OpenRouter URL is always used.
+        self.base_url = settings.OPENROUTER_BASE_URL or "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        self.api_key = settings.OPENROUTER_API_KEY or settings.DASHSCOPE_API_KEY
         self.default_model = settings.LLM_MODEL_DEFAULT
         self.deep_model = settings.LLM_MODEL_DEEP
         self.embedding_model = settings.EMBEDDING_MODEL
-    
+
     async def chat(
         self,
         messages: list[dict],
@@ -25,10 +32,10 @@ class LLMService:
     ) -> str:
         """Send a chat request and get response."""
         model = model or self.default_model
-        
+
         async with httpx.AsyncClient() as client:
             response = await client.post(
-                f"{self.BASE_URL}/chat/completions",
+                f"{self.base_url}/chat/completions",
                 headers={
                     "Authorization": f"Bearer {self.api_key}",
                     "Content-Type": "application/json",
@@ -39,13 +46,17 @@ class LLMService:
                     "temperature": temperature,
                     "max_tokens": max_tokens,
                 },
-                timeout=60.0,
+                timeout=120.0,
             )
-            
+
             if response.status_code != 200:
-                raise Exception(f"LLM API error: {response.text}")
-            
+                raise Exception(
+                    f"LLM API error ({response.status_code}): {response.text[:500]}"
+                )
+
             data = response.json()
+            # Tolerate both OpenAI-style "content" and OpenRouter "reasoning"
+            # fields; just take the content.
             return data["choices"][0]["message"]["content"]
     
     async def embedding(self, texts: list[str]) -> list[list[float]]:

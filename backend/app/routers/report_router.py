@@ -9,6 +9,12 @@ from ..services.voice_service import voice_service
 router = APIRouter()
 
 
+@router.get("/recent", response_model=list[AssessmentReport])
+async def get_recent_reports(limit: int = 10):
+    """Get recent assessment reports."""
+    return await report_service.get_recent_reports(limit=limit)
+
+
 @router.post("/generate/{session_id}", response_model=AssessmentReport)
 async def generate_report(session_id: str):
     """Generate assessment report for a session."""

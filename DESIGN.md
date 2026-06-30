@@ -43,7 +43,7 @@
 │                               │                                 │
 │  ┌───────────┐  ┌───────────┐  ┌───────────┐  ┌───────────┐   │
 │  │ ASR Service│  │ LLM Service│ │TTS Service │  │RAG Service│   │
-│  │(SenseVoice)│  │(qwen-plus) │ │(Edge TTS)  │  │(ChromaDB) │   │
+│  │(FunASR SenseVoiceSmall)│  │(qwen-plus) │ │(Edge TTS)  │  │(ChromaDB) │   │
 │  └───────────┘  └───────────┘  └───────────┘  └───────────┘   │
 │         │              │              │              │          │
 │         └──────────────┴──────────────┴──────────────┘          │
@@ -56,13 +56,43 @@
 
 ### 2.2 数据流设计
 
-#### 语音面试流程
+#### 语音面试流程（v2.2 升级：LLM 实时生成）
+
 ```
-用户说话 → VAD检测(前端) → 音频切片 → WebSocket上传
-    → SenseVoice ASR转写 → 语义缓存查询
-    → [缓存命中] → 直接返回缓存音频
-    → [缓存未命中] → qwen-plus生成回答 → Edge TTS合成
-    → 缓存结果 → WebSocket推送音频 → 前端播放
+┌─────────────────────────────────────────────────────────────────┐
+│                          启动阶段                                │
+│ 用户选择岗位/难度/类型 → POST /api/voice/interview/start        │
+│   → 拉取候选人简历 (user_service._profiles)                     │
+│   → LLM(qwen-max) 拿到简历 + 配置 → 生成第 1 题                 │
+│   → 返回 {session_id, first_question}                            │
+│   → 前端 Edge TTS 播放问题                                       │
+└─────────────────────────────────────────────────────────────────┘
+                              ↓
+┌─────────────────────────────────────────────────────────────────┐
+│                          每轮交互                                │
+│ 用户回答 (VAD 切分) → AudioContext 采 16kHz/16bit PCM           │
+│   → POST /api/voice/interview/respond {session_id, answer}      │
+│   → LLM 评分当前回答 (0-100) + 决定下一题：                     │
+│       · 追问简历细节 (resume_deepdive)                          │
+│       · 转向新技能 (skill_check)                                 │
+│       · 综合场景题 (scenario)                                    │
+│       · 收尾 (complete)                                          │
+│   → 返回 {score, feedback, next_question, next_question_type,    │
+│           is_final}                                              │
+│   → 前端播放反馈 + 下一题 (TTS)                                  │
+└─────────────────────────────────────────────────────────────────┘
+                              ↓ (循环 6 轮)
+┌─────────────────────────────────────────────────────────────────┐
+│                          结束阶段                                │
+│ POST /api/voice/interview/end                                    │
+│   → 返回完整 transcript + scores[]                              │
+│   → 前端展示评估报告（雷达图 + 反馈）                            │
+└─────────────────────────────────────────────────────────────────┘
+
+题库 (rag_service._QUESTION_BANK) 在 LLM 调用失败时作为兜底：
+  · 调用 LLM 异常 (网络/限流) → 退到 rag_service.get_questions()
+    按 position+skills 过滤拉 1 道通用题
+  · 用户首次使用、profile 缺技能时 → 退到 rag_service.get_recommendations()
 ```
 
 #### RAG问答流程
@@ -405,14 +435,17 @@ interview-ai/
 }
 ```
 
-#### 语音面试模块 `/api/voice`
+#### 语音面试模块 `/api/voice`（v2.2 升级）
 
-| 方法 | 路径 | 描述 |
-|------|------|------|
-| WS | `/ws/interview` | WebSocket语音面试 |
-| POST | `/sessions` | 创建面试会话 |
-| GET | `/sessions/{id}` | 获取会话详情 |
-| POST | `/sessions/{id}/end` | 结束面试 |
+| 方法 | 路径 | 描述 | 状态 |
+|------|------|------|------|
+| POST | `/tts` | 文本转语音（Edge TTS，返回 MP3） | v2.2 新增 |
+| POST | `/asr` | 音频转文字（前端送 16kHz/16bit/mono PCM，后端 FunASR SenseVoiceSmall） | v2.3 新增 |
+| POST | `/interview/start` | 启动面试（拉简历，LLM 出第 1 题） | v2.2 替换 `POST /sessions` |
+| POST | `/interview/respond` | 提交回答（LLM 评分+出下一题） | v2.2 新增 |
+| POST | `/interview/end` | 结束面试 | v2.2 替换 `POST /sessions/{id}/end` |
+| GET | `/interview/{id}` | 会话状态 | v2.2 替换 `GET /sessions/{id}` |
+| WS | `/ws/interview` | WebSocket 实时语音面试（保留，未来用） | 沿用（未启用） |
 
 **WebSocket消息协议：**
 
@@ -1044,35 +1077,50 @@ class VoiceService:
 4. 回答简洁明了，控制在200字以内"""
 ```
 
-### 6.2 ASR服务
+### 6.2 ASR服务（v2.3：FunASR SenseVoiceSmall）
 
 ```python
 # app/services/asr_service.py
-import dashscope
-from dashscope.audio.asr import Transcription
+import asyncio, os, re, tempfile, time
+from pathlib import Path
+from funasr import AutoModel
+
+_SV_TOKEN_RE = re.compile(r"<\|[^|]+\|>")
 
 class ASRService:
-    def __init__(self):
-        self.model = "sensevoice"  # 非流式，更便宜
-    
-    async def transcribe(self, audio_data: bytes) -> str:
-        """音频转文字"""
-        response = await dashscope.audio.asr.Transcription.async_call(
-            model=self.model,
-            file=audio_data,
-            language_hints=["zh", "en"]
-        )
-        
-        result = await response
-        if result.status_code == 200:
-            return result.output["transcripts"][0]["text"]
-        else:
-            raise ASRError(f"ASR failed: {result.message}")
-    
-    async def transcribe_stream(self, audio_stream):
-        """流式转写（备用）"""
-        # 使用 paraformer-realtime-v2 实现流式
-        pass
+    """Local Chinese ASR via FunASR + SenseVoiceSmall (CER 4-6%, built-in VAD)."""
+
+    def __init__(self, model_path=None):
+        self.model_path = Path(model_path) if model_path else DEFAULT_MODEL_PATH
+        self._model = None
+        self._num_threads = max(1, min(8, os.cpu_count() or 2))
+
+    def _ensure_loaded(self):
+        if self._model is None:
+            self._model = AutoModel(
+                model=str(self.model_path), device="cpu",
+                disable_update=True, trust_remote_code=True,
+                ncpu=self._num_threads,
+            )
+
+    async def transcribe(self, pcm_bytes, sample_rate=16000) -> str:
+        """Transcribe 16kHz/16-bit/mono PCM bytes to Chinese text."""
+        await asyncio.get_event_loop().run_in_executor(None, self._ensure_loaded)
+        # Write temp WAV → FunASR inference → strip special tokens
+        import wave
+        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")
+        tmp_path = tmp.name; tmp.close()
+        with wave.open(tmp_path, "wb") as wf:
+            wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sample_rate)
+            wf.writeframes(pcm_bytes)
+        try:
+            result = self._model.generate(input=tmp_path, batch_size_s=60)
+            raw = result[0].get("text", "") if result else ""
+            return _SV_TOKEN_RE.sub("", raw).strip()
+        finally:
+            os.unlink(tmp_path)
+
+asr_service = ASRService()  # Module-level singleton
 ```
 
 ### 6.3 语义缓存
@@ -1302,7 +1350,7 @@ DASHSCOPE_API_KEY=your_api_key_here
 LLM_MODEL_DEFAULT=qwen-plus
 LLM_MODEL_DEEP=qwen-max
 LLM_MODEL_LONG=qwen-long
-ASR_MODEL=sensevoice
+ASR_MODEL=funasr_sensevoicesmall  # 本地 FunASR SenseVoiceSmall
 TTS_MODEL=edge-tts
 EMBEDDING_MODEL=text-embedding-v3
 

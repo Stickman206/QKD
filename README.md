@@ -58,9 +58,12 @@ npm run dev
 - 答案带原文溯源
 
 ### 语音面试
-- VAD自动断句，自然交互
-- 语义缓存降低成本
-- 实时语音对话
+- **LLM 实时生成问题**：基于候选人简历 + 岗位 + 难度，LLM 动态出题（不再从静态题库取）
+- **简历个性化追问**：从用户简历项目经历中提取亮点，深挖 1-2 轮
+- **追问/换题由 LLM 决定**：每轮回答后 LLM 评分并决定是追问细节、转向新技能、还是收尾
+- **本地 ASR (FunASR + SenseVoiceSmall)**：用浏览器 AudioContext 采 16kHz/16bit/mono PCM → 后端 FunASR SenseVoiceSmall 转写，中文词错率（CER）仅 4-6%，内置 VAD 自动检测人声起止
+- Edge TTS 高质量合成语音（zh-CN-XiaoxiaoNeural）
+- 题库仅作 LLM 失败时的兜底
 
 ### 评估报告
 - 多维评分雷达图
@@ -71,12 +74,13 @@ npm run dev
 
 - 前端: Next.js + TypeScript + Tailwind CSS
 - 后端: Python FastAPI
-- AI: 阿里百炼 DashScope (需配置API Key)
+- AI: 阿里百炼 DashScope (需配置API Key) / OpenRouter 备用 LLM
 
 ## 配置
 
 编辑 `backend/.env` 填入API Key:
 
 ```
-DASHSCOPE_API_KEY=your_api_key_here
+DASHSCOPE_API_KEY=your_dashscope_api_key_here
+OPENROUTER_API_KEY=your_openrouter_api_key_here
 ```

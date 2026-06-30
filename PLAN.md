@@ -33,24 +33,40 @@
   4. **Retrieve & Generate**：用户提问时，先检索 Top-3 最相关的文档片段，将其作为 Context 连同问题发给 `qwen-max`，生成精准且带**原文溯源**的答案。
 
 ### 模块 C：实时语音模拟面试 (王炸亮点 · 降本版)
-- **功能**：用户选择目标岗位，系统加载其简历作为 Context，点击“开始面试”。
+- **功能**：用户选择目标岗位，系统加载其简历作为 Context，点击"开始面试"。
+- **🆕 v2.2 设计升级：LLM 实时生成问题（取代静态题库）**
+  - **不是从题库取固定题**，而是由 `qwen-max` 担任面试官，根据候选人简历 + 岗位 + 难度 + 对话历史，**实时生成下一题**。
+  - 简历中的项目/技术点会被自动提取并深挖 1-2 轮（例如"你提到在 XX 公司做过 YY，请讲讲具体怎么做的"）。
+  - 常规追问 2-3 个核心技能点，偶尔穿插综合题。
+  - 总共 6 道题左右，LLM 决定何时收尾。
+  - **新服务**：`backend/app/services/interview_service.py`（详见 §6.2）。
+  - **新端点**：`/api/voice/interview/{start,respond,end}`。
+  - **题库降级为兜底**：当 LLM 调用失败（限流/网络）时，回退到 `rag_service.get_questions`（带 position/skills 过滤）拉 1 道通用题保底。
 - **🎯 降本核心思路**：实时性 ≠ 全程流式。用「前端 VAD 自动切片 + 非流式整句识别 + 语义缓存 + 模型降级」替代「全程流式」，**单次面试成本可降至原方案的 1/10~1/20**，体验反而更自然（自动断句，无需点按）。
+- **🆕 v2.3 本地 ASR (FunASR + SenseVoiceSmall)**：
+  - **完全免费、零 API 成本** — 摆脱对 DashScope ASR 的依赖
+  - 前端 `AudioContext + ScriptProcessor` 采 16kHz/16bit/mono PCM 裸流 → 后端 `FunASR SenseVoiceSmall`（~234MB，中文 AISHELL 训练）转写
+  - 模型加载一次（`AutoModel`），常驻内存，预温后单次转写 <0.5s
+  - **中文 CER 4-6%** 远高于 Whisper tiny（~22%），对技术术语友好
+  - 内置 VAD + 语言 ID + 情感 + 音频事件检测
+  - **trade-off**: 丢实时性 — 用户说完整段后才能看到文字（按下 mic → 说 → 松手 → "说完了" → 等 <0.5s 出文字）
 - **AI 动作 (VAD 切片 + 按需调用)**：
   1. 前端用 `vad-web` 实时检测说话起止，**只把含人声的音频片段**通过 WebSocket 发给后端（静音不上传 = 不计费）。
-  2. 后端对每个语音片段调用 **`SenseVoice` 非流式 ASR** 整句转写（比流式 paraformer 便宜，且无静音计时）。
-  3. 转写文本先查 **语义缓存**（ChromaDB 中相似度 > 0.92 视为命中）：
-     - ✅ 命中 → 直接复用缓存的 LLM 回答文本与 TTS 音频，**0 LLM/TTS 成本**。
-     - ❌ 未命中 → 调用 **`qwen-plus`** 生成回答（注入简历背景进行针对性追问）；回答写入缓存。
-  4. 将回答按句切分，流式喂给 **Edge TTS** 合成音频（免费）。
-  5. 后端通过 WebSocket 推回前端，`Web Audio API` 无缝队列播放。
+  2. 后端对每个语音片段调用 **`FunASR SenseVoiceSmall` 本地 ASR** 整句转写（免费，CER 4-6%，内置 VAD）。🆕 v2.2 起，前端用 `AudioContext + ScriptProcessor` 采 16kHz/16bit 单声道 PCM 裸流替代 WebM/Opus，避免格式兼容问题。
+  3. 转写文本送 `interview_service.process_response()`，LLM 评分 + 出下一题：
+     - 解析 LLM 输出的 JSON（score, feedback, next_question, next_question_type）。
+     - 评分：基于简历 + 候选人回答的完整上下文。
+     - 下一题：可以是"对刚才项目深挖"、"转向另一技能点"、"综合场景题"，或 `[INTERVIEW_COMPLETE]`。
+  4. 将 LLM 生成的下一题文本送 **Edge TTS** 合成音频（免费）。
+  5. 后端通过 WebSocket / HTTP 推回前端，`Web Audio API` / `<audio>` 元素播放。
 - **交互模式**：**VAD 自动断句的半双工**（说完一句自动停顿→自动触发下一轮），替代原「点击麦克风开始/结束」对讲机模式，更自然、Demo 更好看。
-- **模型分级 (省着花)**：常规对话走 `qwen-plus`；仅当检测到「原理/底层/为什么/深入」等关键词触发深度技术追问时，升级 `qwen-max`。
+- **模型分级 (省着花)**：常规对话走 `qwen-plus`；**v2.2 起，面试生成 / 评分 / 追问 统一用 `qwen-max` 以获得更好的指令遵循**；仅在简历内容很长 (> 3k 字) 时升级 `qwen-long`。
 - **成本对比（单次面试，量级估算）**：
 
-  | 环节 | 原方案 | 降本版 | 节省 |
+  | 环节 | 原方案 | 降本版 (v2.2) | 节省 |
   |---|---|---|---|
-  | LLM | qwen-max 全程 | qwen-plus + 语义缓存 | ~90% |
-  | ASR | paraformer 流式（含静音计时） | SenseVoice 非流式 + VAD 去静音 | ~60% |
+  | LLM 出题+评分 | 静态题库 + qwen-plus 评分 | qwen-max 实时生成+评分 | 持平（题库构建成本→LLM 推理成本） |
+  | ASR | paraformer 流式（含静音计时） | FunASR SenseVoiceSmall 本地 + VAD 去静音 | 100%（免费） |
   | TTS | cosyvoice 按字符 | Edge TTS 免费 | 100% |
 
 ### 模块 D：智能评估与学习闭环
@@ -75,7 +91,7 @@
 
 ### 📅 Week 3：死磕实时语音面试 (核心亮点 · 降本版)
 - [ ] **前端**：集成 `@ricky0123/vad-web`，实现 VAD 自动检测说话起止，仅上传人声片段到 WebSocket（替代按住麦克风）。
-- [ ] **后端**：编写 FastAPI WebSocket 路由，串联 `SenseVoice(非流式 ASR)` → `语义缓存查询` → `qwen-plus(LLM)` → `Edge TTS` 的按需处理链路。
+- [ ] **后端**：编写 FastAPI WebSocket 路由，串联 `FunASR SenseVoiceSmall(本地 ASR)` → `语义缓存查询` → `qwen-plus(LLM)` → `Edge TTS` 的按需处理链路。
 - [ ] **缓存层**：用 ChromaDB 落地语义缓存（相似度阈值 0.92），命中直接回放音频，跳过 LLM/TTS。
 - [ ] **模型分级**：实现「深度追问」关键词规则，命中时升级 `qwen-max`。
 - [ ] **前端**：使用 `Web Audio API` 实现接收到的音频流的无缝队列播放，消除机械卡顿感。
